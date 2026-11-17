@@ -1,6 +1,5 @@
 use crate::actions::sources::compile;
-use crate::actions::{Context, NO_HOOKS, ProgramRef, ProgramSource, Target};
-use crate::reactor::Lane;
+use crate::actions::{Context, ProgramRef, ProgramSource, Target, NO_HOOKS};
 use crate::events::{events_add_sink, events_fire};
 use crate::events_payload::{
     event_payload_add_formats, event_payload_create, event_payload_get_client,
@@ -16,19 +15,18 @@ use crate::format::{
 };
 use crate::log::{log_bytes, log_cstr, log_debug, log_get_level};
 use crate::monitor::{
-    MonitorSubscription, monitor_add, monitor_callback, monitor_change,
-    monitor_create_session_owned, monitor_type,
+    monitor_add, monitor_callback, monitor_change, monitor_create_session_owned, monitor_type,
+    MonitorSubscription,
 };
 use crate::options::{
-    OPTIONS_TABLE_IS_HOOK, OptionsScope, options_hook_fired, options_search, options_set_string,
-    options_table,
+    options_hook_fired, options_search, options_set_string, options_table, OptionsScope,
+    OPTIONS_TABLE_IS_HOOK,
 };
+use crate::reactor::enqueue;
 use crate::server_client::Client as _;
 use crate::shared::client::{ClientRef, ClientWeak};
-use crate::shared::events::{
-    EventPayloadIdentity, EventSinkId, event_payload, events_callback,
-};
-use crate::shared::format::{CommandFormat, FORMAT_NOJOBS, FORMAT_NONE, format_tree};
+use crate::shared::events::{event_payload, events_callback, EventPayloadIdentity, EventSinkId};
+use crate::shared::format::{format_tree, CommandFormat, FORMAT_NOJOBS, FORMAT_NONE};
 use crate::shared::key::key_event;
 use crate::shared::pane::window_pane;
 use crate::shared::session::SessionRef;
@@ -301,6 +299,11 @@ fn hooks_collect(
             }
         }
     }
+    if let Some(ctx) = ctx {
+        for (_, context) in &mut tasks {
+            context.flags |= ctx.flags & crate::actions::GLOBAL_HOOK_CONTEXT;
+        }
+    }
     tasks
 }
 
@@ -350,6 +353,7 @@ pub fn hooks_fire_command(
     name: &CStr,
     mut ep: Box<event_payload>,
 ) -> Vec<(ProgramRef, Context)> {
+    event_payload_set_string(&mut ep, c"event", |out| write_cstr(out, &*name));
     event_payload_set_identity(
         &mut ep,
         c"_hooks_command",
@@ -377,7 +381,7 @@ fn hooks_event_cb(name: &CStr, payload: &mut event_payload) {
         for (program, context) in
             hooks_collect_event(std::rc::Weak::new(), None, name, ep, None, 0)
         {
-            Lane::push(None, async move {
+            enqueue(None, async move {
                 let _ = crate::actions::run(program, context).await;
             });
         }
@@ -473,7 +477,7 @@ fn hooks_monitor_hook_cb(
         Some(scope.clone()),
         1,
     ) {
-        Lane::push(None, async move {
+        enqueue(None, async move {
             let _ = crate::actions::run(program, context).await;
         });
     }

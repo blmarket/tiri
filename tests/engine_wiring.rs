@@ -122,9 +122,9 @@ fn a_freed_startup_client_is_not_retained_and_cfg_done_skips_it() {
 }
 
 #[test]
-fn a_wake_from_another_queues_dispatch_runs_the_body_before_that_exec_returns() {
+fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
     tiri::initialize();
-    tiri_cmds::test_cases::client_queue_tests::a_wake_from_another_queues_dispatch_runs_the_body_before_that_exec_returns();
+    tiri_cmds::test_cases::client_queue_tests::a_wake_from_another_client_schedules_the_body_after_that_exec_returns();
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn dropping_the_item_during_the_delay_cancels_the_timer() {
 }
 
 #[test]
-fn job_completion_runs_the_callback_body_inside_the_send() {
+fn job_completion_schedules_the_callback_body() {
     tiri::initialize();
-    tiri_cmds::test_cases::run_shell_tests::job_completion_runs_the_callback_body_inside_the_send();
+    tiri_cmds::test_cases::run_shell_tests::job_completion_schedules_the_callback_body();
 }
 
 #[test]
@@ -194,9 +194,9 @@ fn a_job_freed_unfinished_releases_the_data_and_parks() {
 }
 
 #[test]
-fn the_answer_acts_inside_the_send() {
+fn the_answer_schedules_the_continuation() {
     tiri::initialize();
-    tiri_cmds::test_cases::confirm_before_tests::the_answer_acts_inside_the_send();
+    tiri_cmds::test_cases::confirm_before_tests::the_answer_schedules_the_continuation();
 }
 
 #[test]
@@ -218,15 +218,15 @@ fn a_background_confirmation_is_appended_to_the_answering_client() {
 }
 
 #[test]
-fn a_reported_file_is_stored_inside_the_send() {
+fn a_reported_file_is_stored_when_polled() {
     tiri::initialize();
-    tiri_cmds::test_cases::load_buffer_tests::a_reported_file_is_stored_inside_the_send();
+    tiri_cmds::test_cases::load_buffer_tests::a_reported_file_is_stored_when_polled();
 }
 
 #[test]
-fn a_local_file_is_stored_one_runtime_turn_later() {
+fn a_local_file_completion_is_scheduled() {
     tiri::initialize();
-    tiri_cmds::test_cases::load_buffer_tests::a_local_file_is_stored_one_runtime_turn_later();
+    tiri_cmds::test_cases::load_buffer_tests::a_local_file_completion_is_scheduled();
 }
 
 #[test]
@@ -335,4 +335,10 @@ fn flush_resumes_every_event_waiter() {
 fn a_lost_client_waiting_for_an_event_is_freed() {
     tiri::initialize();
     tiri_cmds::test_cases::wait_for_tests::a_lost_client_waiting_for_an_event_is_freed();
+}
+
+#[test]
+fn dropping_a_lent_client_keeps_the_deferred_future_alive() {
+    tiri::initialize();
+    tiri_cmds::test_cases::client_queue_tests::dropping_a_lent_client_keeps_the_deferred_future_alive();
 }

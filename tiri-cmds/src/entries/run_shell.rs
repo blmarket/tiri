@@ -465,7 +465,6 @@ pub mod run_shell_tests {
     use std::process::ExitStatus;
     use std::time::Instant;
     use tiri_core::hooks::running_hook_context;
-    use tiri_core::reactor::Lane;
     use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::server_client::queue_test_clients::return_value;
@@ -496,12 +495,10 @@ pub mod run_shell_tests {
     }
 
     fn append_job_wait(
+        runtime: &mut tiri_core::reactor::TestRuntime,
         owner: &ClientRef,
         cdata: Box<cmd_run_shell_data>,
-    ) -> (
-        Weak<()>,
-        tiri_core::tiri_rt::oneshot::Sender<JobCompletion>,
-    ) {
+    ) -> (Weak<()>, tiri_core::tiri_rt::oneshot::Sender<JobCompletion>) {
         let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
         let item = spawn_invocation(
             Some(owner),
@@ -512,7 +509,7 @@ pub mod run_shell_tests {
                 })
             },
         );
-        Lane::drive(Some(owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         (item, done)
     }
 
@@ -524,7 +521,7 @@ pub mod run_shell_tests {
     }
 
     pub fn a_zero_delay_runs_the_timer_body_one_runtime_turn_later() {
-        let mut runtime = tiri_core::tiri_rt::Runtime::new().unwrap();
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let head = spawn_invocation(None, |cmd_ref, inv| {
                 Box::pin(cmd_run_shell_wait(
@@ -535,45 +532,42 @@ pub mod run_shell_tests {
                 ))
             });
             let ran = append_flag(None);
-            assert_eq!(Lane::drive(None), 0, "the delay does not end in its dispatch");
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(running_hook_context().is_none(), "the head is suspended");
             runtime.poll(Some(Duration::ZERO)).unwrap();
-            assert!(running_hook_context().is_some());
-            assert!(head.upgrade().is_some());
-            assert!(!ran.get());
-            assert_eq!(Lane::drive(None), 2);
+            assert!(running_hook_context().is_none());
             assert!(head.upgrade().is_none());
             assert!(ran.get());
         }
-        tiri_core::reactor::shutdown_runtime(runtime);
+        drop(runtime);
     }
 
     pub fn a_delay_resumes_at_its_deadline() {
-        let mut runtime = tiri_core::tiri_rt::Runtime::new().unwrap();
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let delay = Duration::from_millis(50);
             let start = Instant::now();
             let head = spawn_invocation(None, move |cmd_ref, inv| {
                 Box::pin(cmd_run_shell_wait(cmd_ref, inv, data(None, None), delay))
             });
-            assert_eq!(Lane::drive(None), 0);
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             runtime.poll(Some(Duration::ZERO)).unwrap();
             assert!(running_hook_context().is_none());
             while head.upgrade().is_some() {
                 assert!(start.elapsed() < Duration::from_secs(5));
                 runtime.poll(Some(Duration::from_millis(100))).unwrap();
-                Lane::drive(None);
+                runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             }
             assert!(start.elapsed() >= delay);
             assert!(running_hook_context().is_none());
-            Lane::drive(None);
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(head.upgrade().is_none());
         }
-        tiri_core::reactor::shutdown_runtime(runtime);
+        drop(runtime);
     }
 
     pub fn dropping_the_item_during_the_delay_cancels_the_timer() {
-        let mut runtime = tiri_core::tiri_rt::Runtime::new().unwrap();
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let owner = clients::with_queue();
             let other = clients::with_queue();
@@ -586,7 +580,7 @@ pub mod run_shell_tests {
                     Duration::from_secs(3600),
                 ))
             });
-            Lane::drive(Some(&owner));
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(head.upgrade().is_some());
             drop(owner);
             assert!(head.upgrade().is_none());
@@ -595,43 +589,57 @@ pub mod run_shell_tests {
             runtime.poll(Some(Duration::from_secs(2))).unwrap();
             assert!(start.elapsed() < Duration::from_secs(1));
         }
-        tiri_core::reactor::shutdown_runtime(runtime);
+        drop(runtime);
     }
 
-    pub fn job_completion_runs_the_callback_body_inside_the_send() {
+    pub fn job_completion_schedules_the_callback_body() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         owner.set_return_value(7);
-        let (head, done) = append_job_wait(&owner, data(Some(owner.clone()), Some(c"true")));
+        let (head, done) = append_job_wait(
+            &mut runtime,
+            &owner,
+            data(Some(owner.clone()), Some(c"true")),
+        );
         let ran = append_flag(Some(&owner));
         assert!(head.upgrade().is_some());
         assert!(done.send(exited(0)).is_ok());
-        assert_eq!(return_value(&owner), 0);
+        assert_eq!(return_value(&owner), 7);
         assert!(head.upgrade().is_some() && !ran.get());
-        assert_eq!(Lane::drive(Some(&owner)), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        assert_eq!(return_value(&owner), 0);
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
     pub fn a_lost_client_is_freed_once_its_job_completes() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let (head, done) = append_job_wait(&owner, data(Some(owner.clone()), Some(c"true")));
+        let (head, done) = append_job_wait(
+            &mut runtime,
+            &owner,
+            data(Some(owner.clone()), Some(c"true")),
+        );
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
         drop(owner);
         assert!(client.upgrade().is_some());
         assert!(done.send(exited(0)).is_ok());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
     }
 
     pub fn a_job_freed_unfinished_releases_the_data_and_parks() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let (head, done) = append_job_wait(&owner, data(Some(owner.clone()), None));
+        let (head, done) = append_job_wait(&mut runtime, &owner, data(Some(owner.clone()), None));
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
         drop(owner);
         assert!(client.upgrade().is_some());
         drop(done);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
     }

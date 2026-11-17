@@ -1,4 +1,3 @@
-use crate::reactor::Lane;
 use crate::format::bytes::format_message_with;
 use crate::format::bytes::write_cstr;
 use crate::format::{
@@ -12,6 +11,7 @@ use crate::prompt::{
     prompt_closed, prompt_create, prompt_incremental_start, prompt_key, prompt_mouse,
     prompt_set_options, prompt_update,
 };
+use crate::reactor::enqueue;
 use crate::reactor::Timer;
 use crate::screen::{screen_init, screen_resize};
 use crate::screen_write::{
@@ -564,7 +564,7 @@ pub fn status_prompt_set(
     prompt_incremental_start(&prompt);
     if flags & PROMPT_SINGLE != 0 && flags & PROMPT_ACCEPT != 0 {
         let observer = std::rc::Rc::downgrade(c_owner);
-        Lane::push(c.as_ref(), async move {
+        enqueue(c.as_ref(), async move {
             if let Some(owner) = observer.upgrade() {
                 status_prompt_accept(&owner);
             }

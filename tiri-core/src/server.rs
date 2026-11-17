@@ -1,7 +1,6 @@
 use crate::hooks::hooks_build_events;
 use crate::wait::wait_for_flush as flush;
 use crate::bindings::key_bindings_init as initialize_bindings;
-use crate::reactor::Lane;
 #[cfg(target_os = "linux")]
 use crate::compat::systemd::{systemd_activated, systemd_create_socket};
 use crate::control_notify::control_build_events;
@@ -56,7 +55,7 @@ fn server_clear_messages() {
 use crate::actions::Target;
 use crate::shared::abi::__mode_t;
 use crate::shared::abi::{pid_t, time_t, u_int, uint64_t};
-use crate::shared::client::{CLIENT_DEFAULTSOCKET, CLIENT_IDENTIFIED, CLIENT_NOFORK};
+use crate::shared::client::{CLIENT_DEFAULTSOCKET, CLIENT_NOFORK};
 use crate::shared::errno::ErrorText;
 use crate::shared::event::Timer;
 use crate::shared::pane::window_pane;
@@ -289,26 +288,9 @@ pub fn server_start(
 }
 fn server_loop() -> ::core::ffi::c_int {
     let mut c: Option<ClientRef> = None;
-    let mut items: u_int = 0;
     CURRENT_TIME.set(crate::shared::time::unix_seconds(
         std::time::SystemTime::now(),
     ));
-    loop {
-        items = Lane::drive(None);
-        let mut registry_c_owner = ClientRegistry::first();
-        c = registry_c_owner.clone();
-        while !c.is_none() {
-            if c.as_ref().expect("live client").flags() & CLIENT_IDENTIFIED as uint64_t != 0 {
-                items = items.wrapping_add(Lane::drive(registry_c_owner.as_ref()));
-            }
-            registry_c_owner =
-                ClientRegistry::next(registry_c_owner.as_ref().expect("current registry client"));
-            c = registry_c_owner.clone();
-        }
-        if !(items != 0 as u_int) {
-            break;
-        }
-    }
     ClientRef::run_cycle();
     if OptionsScope::GlobalServer.with_local(|oo| options_get_number(oo, c"exit-empty")) == 0
         && !SERVER_EXIT.get()

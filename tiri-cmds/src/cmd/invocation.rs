@@ -19,7 +19,6 @@ use tiri_core::events_payload::{
 use tiri_core::format::bytes::{format_message_with, write_cstr};
 use tiri_core::format::{format_create_from_state, format_single_from_state_cstring};
 use tiri_core::hooks::{HookCommandContext, hooks_fire_command, set_running_hook_context};
-use tiri_core::reactor::LaneTarget;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{time_t, u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
@@ -63,11 +62,7 @@ impl ExecOutcome {
     pub fn commands(cmdlist: Rc<crate::shared::command::cmd_list>) -> Self {
         if cmdlist.groups.iter().all(Vec::is_empty) {
             drop(cmdlist);
-            return Self::tail(|ctx| {
-                Box::pin(async move {
-                    LaneTarget::for_client(ctx.client.upgrade().as_ref()).step();
-                })
-            });
+            return Self::ok();
         }
         Self::tail(move |ctx| {
             Box::pin(async move {
@@ -92,7 +87,6 @@ fn next_invocation_id() -> usize {
 pub struct Invocation<'ctx> {
     context: &'ctx mut Context,
     id: usize,
-    lane: LaneTarget,
     action_name: &'static CStr,
     source_loc: Option<(CString, u32)>,
     lent_client: Option<ClientWeak>,
@@ -108,7 +102,6 @@ pub struct Invocation<'ctx> {
 impl<'ctx> Invocation<'ctx> {
     pub(crate) fn new(
         context: &'ctx mut Context,
-        lane: LaneTarget,
         cmd_ref: &cmd,
         guard_stamp: (time_t, u32),
         control_flags: i32,
@@ -118,7 +111,6 @@ impl<'ctx> Invocation<'ctx> {
         Self {
             context,
             id: next_invocation_id(),
-            lane,
             action_name: cmd_get_entry(cmd_ref).name,
             source_loc: file.map(|f| (f.to_owned(), line)),
             lent_client: None,
@@ -290,7 +282,7 @@ impl<'ctx> Invocation<'ctx> {
         self.lent_client = None;
         self.guard(c"end");
         self.suspended.set(true);
-        if matches!(self.lane, LaneTarget::Global) {
+        if self.context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0 {
             set_running_hook_context(None);
         }
     }

@@ -17,7 +17,6 @@ use tiri_core::file::{FileOutcome, FileWait, file_read_wait};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
 use tiri_core::log::{log_cstr, log_debug};
-use tiri_core::reactor::LaneTarget;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
 use tiri_core::shared::client::CLIENT_CONTROL;
@@ -190,15 +189,9 @@ async fn cmd_source_file_chain<'a, 'ctx>(
                 let _ = crate::cmd::run::run_list(&commands, &mut sub).await;
             }
             if let Some(mut cdata) = cdata_opt {
-                let lane = LaneTarget::for_client(ctx.client.upgrade().as_ref());
-                if lane.try_with(|_| ()).is_none() {
-                    drop(cdata);
-                    return std::future::pending().await;
-                }
                 cdata.decrement_depth();
                 let queue_client = ctx.client.upgrade();
                 cfg_print_causes(queue_client.as_ref());
-                lane.step();
             }
         })
     })

@@ -9,7 +9,6 @@ use std::ffi::CString;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::Poll;
 use tiri_core::actions::{CmdFailed, CmdResult, Context, ProgramRef};
 use tiri_core::arguments::args_get;
 use tiri_core::cfg::cfg_finished;
@@ -18,7 +17,6 @@ use tiri_core::format::bytes::{format_message_with, write_cstr};
 use tiri_core::hooks::set_running_hook_context;
 use tiri_core::key_string::key_string_format;
 use tiri_core::log::{log_bytes, log_debug, log_get_level};
-use tiri_core::reactor::LaneTarget;
 use tiri_core::server::server_add_message;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{__uid_t, u_char, uid_t};
@@ -27,6 +25,9 @@ use tiri_core::shared::key::{KEYC_NONE, key_code, key_event};
 use tiri_core::tiri_sys::{user_id, user_name};
 
 pub fn run(program: ProgramRef, mut context: Context) -> Pin<Box<dyn Future<Output = CmdResult>>> {
+    if std::rc::Weak::ptr_eq(&context.client, &std::rc::Weak::new()) {
+        context.flags |= tiri_core::actions::GLOBAL_HOOK_CONTEXT;
+    }
     let any: Rc<dyn std::any::Any> = program;
     let list = any
         .downcast::<cmd_list>()
@@ -34,25 +35,17 @@ pub fn run(program: ProgramRef, mut context: Context) -> Pin<Box<dyn Future<Outp
     Box::pin(async move { run_list(&list, &mut context).await })
 }
 
-pub(crate) fn spawn(owner: Option<&ClientRef>, list: Rc<cmd_list>, mut context: Context) {
-    tiri_core::reactor::Lane::push(owner, async move {
-        let _ = run_list(&list, &mut context).await;
+pub(crate) fn spawn(owner: Option<&ClientRef>, list: Rc<cmd_list>, context: Context) {
+    tiri_core::reactor::enqueue(owner, async move {
+        let _ = run(list, context).await;
     });
 }
 
 pub(crate) async fn run_list(list: &cmd_list, context: &mut Context) -> CmdResult {
-    let lane = LaneTarget::for_client(context.client.upgrade().as_ref());
-    if list.groups.iter().all(Vec::is_empty) {
-        if lane.try_with(|_| ()).is_none() {
-            return std::future::pending().await;
-        }
-        lane.step();
-        return Ok(());
-    }
     let mut last: CmdResult = Ok(());
     for group in &list.groups {
         for cmd_ref in group {
-            last = run_one(cmd_ref, context, &lane).await;
+            last = run_one(cmd_ref, context).await;
             if last.is_err() {
                 break;
             }
@@ -61,7 +54,7 @@ pub(crate) async fn run_list(list: &cmd_list, context: &mut Context) -> CmdResul
     last
 }
 
-fn lane_client_name(c: Option<&ClientRef>) -> CString {
+fn command_client_name(c: Option<&ClientRef>) -> CString {
     let Some(c) = c else {
         return c"<global>".to_owned();
     };
@@ -134,40 +127,31 @@ impl Drop for GlobalHookClear {
     }
 }
 
-async fn run_one(cmd_ref: &cmd, context: &mut Context, lane: &LaneTarget) -> CmdResult {
+async fn run_one(cmd_ref: &cmd, context: &mut Context) -> CmdResult {
     let exec = cmd_get_entry(cmd_ref)
         .exec
         .expect("non-null function pointer");
-    run_with_exec(cmd_ref, context, lane, move |c, inv| exec(c, inv)).await
+    run_with_exec(cmd_ref, context, move |c, inv| exec(c, inv)).await
 }
 
-pub(crate) async fn run_with_exec<F>(
-    cmd_ref: &cmd,
-    context: &mut Context,
-    lane: &LaneTarget,
-    exec: F,
-) -> CmdResult
+pub(crate) async fn run_with_exec<F>(cmd_ref: &cmd, context: &mut Context, exec: F) -> CmdResult
 where
     F: for<'a, 'ctx> FnOnce(
         &'a cmd,
         &'a mut Invocation<'ctx>,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>>,
 {
-    if lane.try_with(|_| ()).is_none() {
-        return std::future::pending().await;
-    }
     let saved_client = context.client.upgrade();
     let client_freed =
         saved_client.is_none() && !std::rc::Weak::ptr_eq(&context.client, &std::rc::Weak::new());
     if client_freed || saved_client.as_ref().is_some_and(|c| c.is_dead()) {
-        lane.step();
         return Err(CmdFailed);
     }
     if cfg_finished() {
         add_command_message(saved_client.as_ref(), context.event.as_ref(), cmd_ref);
     }
     if log_get_level() > 1 {
-        let name = lane_client_name(saved_client.as_ref());
+        let name = command_client_name(saved_client.as_ref());
         let tmp = cmd_print_cstring(cmd_ref);
         log_debug(format_args!(
             "cmdq_fire_command {}: {}",
@@ -177,7 +161,7 @@ where
     }
     drop(saved_client);
 
-    let is_global = matches!(lane, LaneTarget::Global);
+    let is_global = context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0;
     let mut clear_global = GlobalHookClear(is_global);
     let guard_stamp = next_control_guard_stamp();
     let control_flags = i32::from(context.flags & CMDQ_STATE_CONTROL != 0);
@@ -185,7 +169,6 @@ where
     let mut was_parked = false;
     let mut inv = Invocation::new(
         context,
-        lane.clone(),
         cmd_ref,
         guard_stamp,
         control_flags,
@@ -239,9 +222,6 @@ where
                 let mut exec_fut = exec(cmd_ref, &mut inv);
                 std::future::poll_fn(|cx| {
                     let res = exec_fut.as_mut().poll(cx);
-                    if lane.try_with(|_| ()).is_none() {
-                        return Poll::Pending;
-                    }
                     if res.is_pending() && suspended.get() {
                         was_parked = true;
                     }
@@ -273,16 +253,12 @@ where
         } else {
             inv.guard(c"end");
         }
-        if lane.try_with(|_| ()).is_none() {
-            return std::future::pending().await;
-        }
         let hooks = inv.take_hooks();
         drop(inv);
         if is_global {
             clear_global.0 = false;
             set_running_hook_context(None);
         }
-        lane.step();
         for (program, hook_ctx) in hooks {
             let _ = run(program, hook_ctx).await;
         }
@@ -295,23 +271,12 @@ where
     }
 
     let hooks = inv.take_hooks();
-    let resumed_hook_ctx = inv.hook_context();
     drop(inv);
 
-    if was_parked {
-        if is_global {
-            set_running_hook_context(Some(resumed_hook_ctx));
-        }
-        lane.yield_to_drive().await;
-    }
-    if lane.try_with(|_| ()).is_none() {
-        return std::future::pending().await;
-    }
     if is_global {
         clear_global.0 = false;
         set_running_hook_context(None);
     }
-    lane.step();
     if was_parked {
         if let Some(tail) = outcome.tail {
             let prev = std::mem::replace(&mut context.client, tail_client);
@@ -336,11 +301,11 @@ where
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_harness {
-    use super::{ExecOutcome, Future, Invocation, Pin, Rc, run_with_exec};
-    use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
+    use super::{run_with_exec, ExecOutcome, Future, Invocation, Pin, Rc};
+    use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, CMD_FIND_PANE};
     use tiri_core::actions::Context;
     use tiri_core::arguments::{args_create, args_parse};
-    use tiri_core::reactor::{Lane, LaneTarget};
+    use tiri_core::reactor::enqueue;
     use tiri_core::shared::client::ClientRef;
 
     fn dummy_exec<'a, 'ctx>(
@@ -395,12 +360,16 @@ pub(crate) mod test_harness {
         let head_guard = Rc::new(());
         let head = Rc::downgrade(&head_guard);
         let client = owner.map_or_else(std::rc::Weak::new, Rc::downgrade);
-        let lane = LaneTarget::for_client(owner);
         let cmd_val = dummy_cmd();
-        let mut ctx = Context::new(client, None, None, 0);
-        Lane::push(owner, async move {
+        let flags = if owner.is_none() {
+            tiri_core::actions::GLOBAL_HOOK_CONTEXT
+        } else {
+            0
+        };
+        let mut ctx = Context::new(client, None, None, flags);
+        enqueue(owner, async move {
             let _head = head_guard;
-            let _ = run_with_exec(&cmd_val, &mut ctx, &lane, exec).await;
+            let _ = run_with_exec(&cmd_val, &mut ctx, exec).await;
         });
         head
     }
@@ -413,7 +382,6 @@ mod lifecycle_tests {
     use std::cell::{Cell, RefCell};
     use std::rc::{Rc, Weak};
     use tiri_core::hooks::running_hook_context;
-    use tiri_core::reactor::Lane;
 
     pub(super) struct SetOnDrop(pub(super) Rc<Cell<bool>>);
     impl Drop for SetOnDrop {
@@ -437,6 +405,7 @@ mod lifecycle_tests {
 
     #[test]
     fn running_global_invocation_is_visible() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let ran = Rc::new(Cell::new(false));
         let observed = ran.clone();
         let item = spawn_invocation(None, move |_, _| {
@@ -446,32 +415,30 @@ mod lifecycle_tests {
                 ExecOutcome::ok()
             })
         });
-        assert_eq!(Lane::drive(None), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(item.upgrade().is_none());
         assert!(running_hook_context().is_none());
     }
 
     #[test]
-    fn reentrant_next_during_exec_returns_without_removing() {
+    fn enqueue_during_exec_preserves_fifo_order() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace = Rc::new(RefCell::new(Vec::new()));
-        let reentered = Rc::new(Cell::new(None));
-        let observed = reentered.clone();
         let inner_trace = trace.clone();
         let head = spawn_invocation(None, move |_, _| {
             Box::pin(async move {
-                observed.set(Some(Lane::drive(None)));
+                append_recording(&inner_trace, "inserted");
                 assert!(inner_trace.borrow().is_empty());
                 assert!(running_hook_context().is_some());
                 ExecOutcome::ok()
             })
         });
         let next = append_recording(&trace, "next");
-        assert_eq!(Lane::drive(None), 2);
-        assert_eq!(reentered.get(), Some(0));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
-        assert_eq!(*trace.borrow(), ["next"]);
+        assert_eq!(*trace.borrow(), ["next", "inserted"]);
     }
 }
 
@@ -484,7 +451,6 @@ mod suspend_tests {
     use std::future::Future;
     use std::rc::{Rc, Weak};
     use tiri_core::hooks::running_hook_context;
-    use tiri_core::reactor::Lane;
     use tiri_core::tiri_rt::oneshot::channel;
 
     type Trace = Rc<RefCell<Vec<&'static str>>>;
@@ -500,7 +466,8 @@ mod suspend_tests {
     }
 
     #[test]
-    fn send_runs_the_body_and_defers_following_commands_to_dispatch() {
+    fn send_schedules_the_body_and_following_commands() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let (tx, rx) = channel::<()>();
         let body = trace.clone();
@@ -509,14 +476,14 @@ mod suspend_tests {
             body.borrow_mut().push("body");
         });
         let next = append_recording(&trace, "next");
-        assert_eq!(Lane::drive(None), 0, "the first poll is pending");
-        assert_eq!(Lane::drive(None), 0, "a suspended head blocks its queue");
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(trace.borrow().is_empty());
         tx.send(()).unwrap();
-        assert_eq!(*trace.borrow(), ["body"]);
+        assert!(trace.borrow().is_empty());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_some());
-        assert_eq!(Lane::drive(None), 2);
+        assert!(running_hook_context().is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
         assert_eq!(*trace.borrow(), ["body", "next"]);
@@ -524,6 +491,7 @@ mod suspend_tests {
 
     #[test]
     fn send_during_exec_completes_in_the_same_pass() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let body = trace.clone();
         let head = spawn_invocation(None, move |cmd_ref, inv| {
@@ -538,14 +506,15 @@ mod suspend_tests {
             })
         });
         let next = append_recording(&trace, "next");
-        assert_eq!(Lane::drive(None), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
         assert_eq!(*trace.borrow(), ["body", "next"]);
     }
 
     #[test]
-    fn running_hides_the_suspended_body_and_exposes_the_resumed_item() {
+    fn suspended_hook_context_is_hidden_until_completion() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let (tx, rx) = channel::<()>();
         let ran = Rc::new(Cell::new(false));
         let body = ran.clone();
@@ -560,67 +529,61 @@ mod suspend_tests {
                 ExecOutcome::ok()
             })
         });
-        assert_eq!(Lane::drive(None), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(running_hook_context().is_none());
         tx.send(()).unwrap();
-        assert!(ran.get());
+        assert!(!ran.get());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_some());
-        assert_eq!(Lane::drive(None), 1);
+        assert!(running_hook_context().is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        assert!(ran.get());
         assert!(head.upgrade().is_none());
         assert!(running_hook_context().is_none());
     }
 
     #[test]
-    fn reentrant_next_from_inside_a_body_returns_zero() {
+    fn enqueue_from_a_suspended_body_waits_for_its_completion() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
-        let reentered = Rc::new(RefCell::new(Vec::new()));
-        let observed = reentered.clone();
+        let body = trace.clone();
         let (tx, rx) = channel::<()>();
         let head = append_suspended(async move {
-            let items = Lane::drive(None);
-            observed.borrow_mut().push(items);
+            append_recording(&body, "first");
             assert_eq!(rx.await, Some(()));
-            let items = Lane::drive(None);
-            observed.borrow_mut().push(items);
+            append_recording(&body, "second");
+            body.borrow_mut().push("body");
         });
-        let next = append_recording(&trace, "next");
-        assert_eq!(Lane::drive(None), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        assert!(trace.borrow().is_empty());
         tx.send(()).unwrap();
-        assert_eq!(*reentered.borrow(), [0, 0]);
         assert!(trace.borrow().is_empty());
         assert!(head.upgrade().is_some());
-        assert_eq!(Lane::drive(None), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
-        assert!(next.upgrade().is_none());
-        assert_eq!(*trace.borrow(), ["next"]);
+        assert_eq!(*trace.borrow(), ["body", "first", "second"]);
     }
 
     #[test]
-    fn send_after_runtime_shutdown_runs_the_body_and_leaves_dispatch_pending() {
-        let runtime = tiri_core::tiri_rt::Runtime::new().unwrap();
-        {
-            let trace: Trace = Default::default();
-            let (tx, rx) = channel::<()>();
-            let body = trace.clone();
-            let released = Rc::new(Cell::new(false));
-            let guard = SetOnDrop(released.clone());
-            let head = append_suspended(async move {
-                let _guard = guard;
-                assert_eq!(rx.await, Some(()));
-                body.borrow_mut().push("body");
-            });
-            let next = append_recording(&trace, "next");
-            assert_eq!(Lane::drive(None), 0);
-            tiri_core::reactor::shutdown_runtime(runtime);
-            tx.send(()).unwrap();
-            assert_eq!(*trace.borrow(), ["body"]);
-            assert!(released.get());
-            assert_eq!(Lane::drive(None), 2);
-            assert!(head.upgrade().is_none());
-            assert!(next.upgrade().is_none());
-            assert_eq!(*trace.borrow(), ["body", "next"]);
-        }
+    fn runtime_shutdown_cancels_suspended_server_work() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let trace: Trace = Default::default();
+        let (tx, rx) = channel::<()>();
+        let body = trace.clone();
+        let released = Rc::new(Cell::new(false));
+        let guard = SetOnDrop(released.clone());
+        let head = append_suspended(async move {
+            let _guard = guard;
+            assert_eq!(rx.await, Some(()));
+            body.borrow_mut().push("body");
+        });
+        let next = append_recording(&trace, "next");
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        drop(runtime);
+        assert!(tx.send(()).is_err());
+        assert!(released.get());
+        assert!(head.upgrade().is_none());
+        assert!(next.upgrade().is_none());
+        assert!(trace.borrow().is_empty());
     }
 }
 
@@ -631,10 +594,10 @@ pub mod client_queue_tests {
     use crate::cmd::invocation::ExecOutcome;
     use std::cell::RefCell;
     use std::rc::{Rc, Weak};
-    use tiri_core::reactor::{Lane, LaneTarget};
-    use tiri_core::server_client::Client as _;
+    use tiri_core::reactor::enqueue;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::server_client::queue_test_clients::{attach, return_value};
+    use tiri_core::server_client::Client as _;
     use tiri_core::session::session_new_for_test;
     use tiri_core::shared::client::{ClientRef, ClientWeak};
 
@@ -679,8 +642,7 @@ pub mod client_queue_tests {
         let head_guard = Rc::new(());
         let head = Rc::downgrade(&head_guard);
         let client_weak = owner.map_or_else(Weak::new, Rc::downgrade);
-        let lane = LaneTarget::for_client(owner);
-        Lane::push(owner, async move {
+        enqueue(owner, async move {
             let _head = head_guard;
             let (waiter, fut) = TestWaiter::pair(client_weak.clone());
             *slot.borrow_mut() = Some(waiter);
@@ -691,13 +653,12 @@ pub mod client_queue_tests {
                     }
                 }
             }
-            lane.yield_to_drive().await;
-            lane.step();
         });
         head
     }
 
-    pub fn a_wake_from_another_queues_dispatch_runs_the_body_before_that_exec_returns() {
+    pub fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Rc<RefCell<Vec<&'static str>>> = Default::default();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel::<()>();
         let body = trace.clone();
@@ -716,7 +677,7 @@ pub mod client_queue_tests {
                 ExecOutcome::ok()
             })
         });
-        assert_eq!(Lane::drive(None), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let owner = clients::with_queue();
         let exec = trace.clone();
         let sender = spawn_invocation(Some(&owner), move |_, _| {
@@ -726,17 +687,17 @@ pub mod client_queue_tests {
                 ExecOutcome::ok()
             })
         });
-        assert_eq!(Lane::drive(Some(&owner)), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(sender.upgrade().is_none());
-        assert_eq!(*trace.borrow(), ["body", "sent"]);
-        assert!(head.upgrade().is_some());
-        assert_eq!(Lane::drive(None), 2);
+        assert_eq!(*trace.borrow(), ["sent", "body", "next"]);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
-        assert_eq!(*trace.borrow(), ["body", "sent", "next"]);
+        assert_eq!(*trace.borrow(), ["sent", "body", "next"]);
     }
 
     pub fn a_clientless_item_records_no_client_while_exec_sees_the_lent_one() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
         let (stored, substitute) = (slot.clone(), lent.clone());
@@ -758,28 +719,30 @@ pub mod client_queue_tests {
                 ExecOutcome::ok()
             })
         });
-        assert_eq!(Lane::drive(None), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_none());
         waiter.finish(5);
         assert_eq!(return_value(&lent), 0);
-        assert_eq!(Lane::drive(None), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
     }
 
     pub fn a_client_queue_item_records_its_client() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let slot: Slot = Default::default();
         let head = waiting(Some(&owner), &slot);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_some_and(|c| Rc::ptr_eq(&c, &owner)));
         waiter.resume();
-        assert_eq!(Lane::drive(Some(&owner)), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
     }
 
     pub fn a_deferred_item_from_a_lent_item_records_the_lent_client() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
         let (inserted, substitute) = (slot.clone(), lent.clone());
@@ -789,8 +752,7 @@ pub mod client_queue_tests {
                 ExecOutcome::tail(move |ctx| {
                     Box::pin(async move {
                         let cmd_val = dummy_cmd();
-                        let lane = LaneTarget::Global;
-                        let _ = run_with_exec(&cmd_val, ctx, &lane, move |c, child_inv| {
+                        let _ = run_with_exec(&cmd_val, ctx, move |c, child_inv| {
                             Box::pin(async move {
                                 let (waiter, fut) = TestWaiter::pair(child_inv.owning_client());
                                 *inserted.borrow_mut() = Some(waiter);
@@ -810,42 +772,85 @@ pub mod client_queue_tests {
                 })
             })
         });
-        assert_eq!(Lane::drive(None), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_some());
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_some_and(|c| Rc::ptr_eq(&c, &lent)));
         waiter.finish(3);
+        assert_eq!(return_value(&lent), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(return_value(&lent), 3);
-        assert_eq!(Lane::drive(None), 1);
+        assert!(head.upgrade().is_none());
+    }
+
+    pub fn dropping_a_lent_client_keeps_the_deferred_future_alive() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let lent = clients::with_queue();
+        let slot: Slot = Default::default();
+        let inserted = slot.clone();
+        let substitute = Rc::downgrade(&lent);
+        let head = spawn_invocation(None, move |_, inv| {
+            Box::pin(async move {
+                inv.lend_client(substitute);
+                ExecOutcome::tail(move |ctx| {
+                    Box::pin(async move {
+                        let cmd_val = dummy_cmd();
+                        let _ = run_with_exec(&cmd_val, ctx, move |c, child_inv| {
+                            Box::pin(async move {
+                                assert!(tiri_core::hooks::running_hook_context().is_some());
+                                let (waiter, future) = TestWaiter::pair(child_inv.owning_client());
+                                *inserted.borrow_mut() = Some(waiter);
+                                child_inv.suspend(c);
+                                let _ = future.await;
+                                ExecOutcome::ok()
+                            })
+                        })
+                        .await;
+                    })
+                })
+            })
+        });
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        let waiter = slot.take().unwrap();
+        assert!(waiter.client().is_some());
+        let client = Rc::downgrade(&lent);
+        drop(lent);
+        assert!(client.upgrade().is_none());
+        assert!(head.upgrade().is_some());
+        assert!(!waiter.is_cancelled());
+        waiter.resume();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
     }
 
     pub fn finish_reports_the_status_only_to_a_client_sessionless_at_finish() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let session = session_new_for_test();
         attach(&owner, Some(&session));
         let (first, second): (Slot, Slot) = Default::default();
         let first_item = waiting(Some(&owner), &first);
         let second_item = waiting(Some(&owner), &second);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         attach(&owner, None);
         first.take().unwrap().finish(7);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(return_value(&owner), 7);
-        assert_eq!(Lane::drive(Some(&owner)), 1);
         assert!(first_item.upgrade().is_none());
         attach(&owner, Some(&session));
         second.take().unwrap().finish(9);
         assert_eq!(return_value(&owner), 7);
-        assert_eq!(Lane::drive(Some(&owner)), 1);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(second_item.upgrade().is_none());
         attach(&owner, None);
     }
 
     pub fn a_waiter_is_cancelled_once_its_item_drops() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let slot: Slot = Default::default();
         let head = waiting(Some(&owner), &slot);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let waiter = slot.take().unwrap();
         assert!(!waiter.is_cancelled());
         let client = Rc::downgrade(&owner);

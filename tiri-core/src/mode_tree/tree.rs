@@ -5,9 +5,8 @@ use super::types::{
     mode_tree_sort_cb, mode_tree_swap_cb, ModeTreeItemData,
 };
 use crate::actions::sources::{capitalize_error, compile};
-use crate::actions::{Context, Target};
-use crate::reactor::Lane;
 use crate::actions::{mouse_at, replace_template};
+use crate::actions::{Context, Target};
 use crate::arguments::{args, args_get, args_has};
 use crate::format::bytes::write_cstr;
 use crate::format::{format_add, format_create_defaults, format_expand_cstring};
@@ -22,6 +21,7 @@ use crate::prompt::{
     prompt_closed, prompt_create, prompt_draw, prompt_free, prompt_key, prompt_mouse,
     prompt_set_options,
 };
+use crate::reactor::enqueue;
 use crate::screen::{screen_init, screen_resize};
 use crate::screen_write::{
     screen_write_box, screen_write_clearcharacter, screen_write_clearendofline,
@@ -36,22 +36,22 @@ use crate::shared::colour::{COLOUR_FLAG_THEME, COLOUR_THEME_CYAN};
 use crate::shared::format::format_tree;
 use crate::shared::grid::{grid_cell, utf8_data};
 use crate::shared::key::{
-    KEYC_DOUBLECLICK1_PANE, KEYC_FOCUS_IN, KEYC_FOCUS_OUT, KEYC_MASK_KEY, KEYC_MASK_TYPE,
+    key_code, KEYC_DOUBLECLICK1_PANE, KEYC_FOCUS_IN, KEYC_FOCUS_OUT, KEYC_MASK_KEY, KEYC_MASK_TYPE,
     KEYC_META, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_MOUSEDOWN3_PANE, KEYC_NONE,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN, key_code,
+    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN,
 };
 use crate::shared::layout::BOX_LINES_DEFAULT;
 use crate::shared::menu::{menu_choice_cb, menu_item, MenuSelection};
 use crate::shared::mouse::{mouse_event, MOUSE_BUTTON_1, MOUSE_MASK_BUTTONS, MOUSE_MASK_DRAG};
 use crate::shared::pane::window_pane;
-use crate::shared::prompt::{
-    PROMPT_KEY_CLOSE, PROMPT_KEY_HANDLED, PROMPT_KEY_NOT_HANDLED, PROMPT_TYPE_SEARCH,
-    prompt_key_result, prompt_type,
-};
 use crate::shared::prompt::{prompt_create_data, prompt_draw_data};
 use crate::shared::prompt::{
     prompt_free_cb, prompt_result, PROMPT_ACCEPT, PROMPT_CLOSE, PROMPT_CONTINUE, PROMPT_ISMODE,
     PROMPT_NOFORMAT, PROMPT_SINGLE,
+};
+use crate::shared::prompt::{
+    prompt_key_result, prompt_type, PROMPT_KEY_CLOSE, PROMPT_KEY_HANDLED, PROMPT_KEY_NOT_HANDLED,
+    PROMPT_TYPE_SEARCH,
 };
 use crate::shared::screen::{screen, MODE_CURSOR};
 use crate::shared::screen_write::screen_write_ctx;
@@ -1474,7 +1474,7 @@ pub fn mode_tree_set_prompt(
         if let Some(owner) = client_owner {
             let tree = tree.clone();
             let client = Rc::downgrade(owner);
-            Lane::push(Some(owner), async move {
+            enqueue(Some(owner), async move {
                 mode_tree_prompt_accept(tree, client);
             });
         }
@@ -2341,7 +2341,7 @@ pub fn mode_tree_run_command(
         Ok(program) => {
             let client = client_owner.map_or_else(std::rc::Weak::new, Rc::downgrade);
             let ctx = Context::new(client, fs, None, 0);
-            Lane::push(client_owner, async move {
+            enqueue(client_owner, async move {
                 let _ = crate::actions::run(program, ctx).await;
             });
         }

@@ -218,12 +218,12 @@ pub mod confirm_before_tests {
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
     use std::cell::Cell;
-    use tiri_core::reactor::Lane;
     use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::server_client::queue_test_clients::return_value;
 
     fn append_wait(
+        runtime: &mut tiri_core::reactor::TestRuntime,
         owner: &ClientRef,
         default_yes: bool,
     ) -> (Weak<()>, Box<cmd_confirm_before_data>, Weak<cmd_list>) {
@@ -233,7 +233,7 @@ pub mod confirm_before_tests {
         let item = spawn_invocation(Some(owner), move |cmd_ref, inv| {
             Box::pin(cmd_confirm_before_wait(cmd_ref, inv, answered, cmdlist))
         });
-        assert_eq!(Lane::drive(Some(owner)), 0, "the item waits");
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let cdata = Box::new(cmd_confirm_before_data {
             reply: Some(cmd_confirm_before_reply::Wait(answer)),
             confirm_key: b'y',
@@ -254,7 +254,8 @@ pub mod confirm_before_tests {
         ran
     }
 
-    pub fn the_answer_acts_inside_the_send() {
+    pub fn the_answer_schedules_the_continuation() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         for (default_yes, answer, confirmed) in [
             (false, Some(c"y"), true),
             (false, Some(c"n"), false),
@@ -263,31 +264,33 @@ pub mod confirm_before_tests {
             (true, None, false),
         ] {
             let owner = clients::with_queue();
-            let (head, mut cdata, list) = append_wait(&owner, default_yes);
+            let (head, mut cdata, list) = append_wait(&mut runtime, &owner, default_yes);
             let ran = append_flag(&owner);
             owner.set_return_value(-1);
             assert_eq!(
                 cmd_confirm_before_callback(&owner, &mut cdata, answer),
                 PROMPT_CLOSE
             );
+            assert_eq!(return_value(&owner), -1);
+            assert!(head.upgrade().is_some() && !ran.get());
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert_eq!(return_value(&owner), (!confirmed).into());
             assert!(list.upgrade().is_none(), "the continuation finished");
-            assert!(head.upgrade().is_some() && !ran.get());
-            assert_eq!(Lane::drive(Some(&owner)), if confirmed { 3 } else { 2 });
             assert!(head.upgrade().is_none() && ran.get());
             cmd_confirm_before_callback(&owner, &mut cdata, Some(c"y"));
-            assert_eq!(Lane::drive(Some(&owner)), 0);
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         }
     }
 
     pub fn a_prompt_freed_unanswered_releases_the_data_and_parks() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let (head, cdata, list) = append_wait(&owner, false);
+        let (head, cdata, list) = append_wait(&mut runtime, &owner, false);
         let ran = append_flag(&owner);
         owner.set_return_value(-1);
         drop(cdata);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(list.upgrade().is_none(), "the command list is released");
-        assert_eq!(Lane::drive(Some(&owner)), 0);
         assert!(head.upgrade().is_some() && !ran.get());
         assert_eq!(return_value(&owner), -1);
         owner.update_flags(CLIENT_DEAD as u64, 0);
@@ -296,9 +299,10 @@ pub mod confirm_before_tests {
     }
 
     pub fn an_answer_after_the_waiting_client_is_freed_queues_nothing() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let answering = clients::with_queue();
-        let (head, mut cdata, list) = append_wait(&owner, false);
+        let (head, mut cdata, list) = append_wait(&mut runtime, &owner, false);
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
         drop(owner);
@@ -308,21 +312,27 @@ pub mod confirm_before_tests {
             cmd_confirm_before_callback(&answering, &mut cdata, Some(c"y")),
             PROMPT_CLOSE
         );
-        assert_eq!(Lane::drive(Some(&answering)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
     }
 
     pub fn a_background_confirmation_is_appended_to_the_answering_client() {
-        for (answer, queued) in [(c"n", 0), (c"y", 1)] {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        for answer in [c"n", c"y"] {
             let answering = clients::with_queue();
+            answering.enqueue(std::future::pending());
+            let commands = Rc::new(cmd_list_new());
+            let list = Rc::downgrade(&commands);
             let mut cdata = Box::new(cmd_confirm_before_data {
-                reply: Some(cmd_confirm_before_reply::Background(
-                    Rc::new(cmd_list_new()),
-                )),
+                reply: Some(cmd_confirm_before_reply::Background(commands)),
                 confirm_key: b'y',
                 default_yes: 0,
             });
             cmd_confirm_before_callback(&answering, &mut cdata, Some(answer));
-            assert_eq!(Lane::drive(Some(&answering)), queued);
+            assert_eq!(list.upgrade().is_some(), answer == c"y");
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+            assert_eq!(list.upgrade().is_some(), answer == c"y");
+            drop(answering);
+            assert!(list.upgrade().is_none());
         }
     }
 }

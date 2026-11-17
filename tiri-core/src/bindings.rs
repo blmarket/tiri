@@ -1,14 +1,14 @@
-use crate::actions::{Context, ProgramRef, REPEAT_STATE, Target};
-use crate::reactor::Lane;
+use crate::actions::{Context, ProgramRef, Target, REPEAT_STATE};
 use crate::key_string::key_string_format;
 use crate::log::{fatalx, log_cstr, log_debug, log_hex};
+use crate::reactor::enqueue;
 use crate::server_client::Client as _;
 use crate::server_client::ClientRegistry;
 use crate::shared::abi::uint64_t;
-use crate::shared::client::{CLIENT_READONLY, ClientRef};
+use crate::shared::client::{ClientRef, CLIENT_READONLY};
 use crate::shared::key::{
-    KEY_BINDING_REPEAT, KEYC_MASK_FLAGS, KeyBindingCommand, key_binding, key_code, key_event,
-    key_table,
+    key_binding, key_code, key_event, key_table, KeyBindingCommand, KEYC_MASK_FLAGS,
+    KEY_BINDING_REPEAT,
 };
 use std::ffi::CStr;
 
@@ -241,7 +241,7 @@ pub fn key_bindings_init() {
                 out.write_all(command.to_bytes())
             });
         });
-        Lane::push(None, async move {
+        enqueue(None, async move {
             let _ = crate::actions::run(
                 commands,
                 Context::new(std::rc::Weak::new(), None, None, 0),
@@ -249,7 +249,7 @@ pub fn key_bindings_init() {
             .await;
         });
     }
-    Lane::push(None, async {
+    enqueue(None, async {
         key_bindings_init_done();
     });
 }

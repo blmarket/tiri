@@ -1,6 +1,4 @@
-use crate::actions::{Context, ProgramSource as _, mouse_at};
-use crate::reactor::Lane;
-use crate::server_client::Client as _;
+use crate::actions::{mouse_at, Context, ProgramSource as _};
 use crate::arguments::{args, args_has, args_strtonum_result};
 use crate::format::bytes::{format_bytes, format_message_with, write_cstr};
 use crate::format::{format_create_defaults, format_single_cstring};
@@ -8,12 +6,14 @@ use crate::format_draw::format_draw;
 use crate::grid::grid_default_cell;
 use crate::options::OptionsScope;
 use crate::options::{options_get_number, options_get_string};
+use crate::reactor::enqueue;
 use crate::screen::{screen_init, screen_resize};
 use crate::screen_write::{
     screen_write_cell, screen_write_clearscreen, screen_write_cursormove, screen_write_fast_copy,
     screen_write_preview, screen_write_putc, screen_write_puts, screen_write_start,
     screen_write_stop,
 };
+use crate::server_client::Client as _;
 use crate::server_fn::{server_redraw_window, server_redraw_window_borders, server_status_window};
 use crate::session::Session;
 use crate::window::Window as _;
@@ -951,7 +951,7 @@ fn window_panes_run_command(data: &mut window_panes_modedata, client_owner: &Cli
         Err(error) => {
             let error = error.expect("command error");
             let client = Rc::downgrade(client_owner);
-            Lane::push(Some(client_owner), async move {
+            enqueue(Some(client_owner), async move {
                 ClientRef::report_error(client.upgrade().as_ref(), None, |out| {
                     write_cstr(out, error.as_c_str())
                 });
@@ -960,7 +960,7 @@ fn window_panes_run_command(data: &mut window_panes_modedata, client_owner: &Cli
         Ok(commands) => {
             let program = commands.program_ref();
             let ctx = Context::new(Rc::downgrade(client_owner), None, None, 0);
-            Lane::push(Some(client_owner), async move {
+            enqueue(Some(client_owner), async move {
                 let _ = crate::actions::run(program, ctx).await;
             });
         }

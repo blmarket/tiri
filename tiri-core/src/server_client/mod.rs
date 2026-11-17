@@ -12,16 +12,14 @@ use std::{cell::RefCell, rc::Rc};
 mod api;
 mod format;
 mod model;
-use crate::wait::wait_for_client_lost as client_lost;
+use crate::actions::log_argv;
+use crate::actions::sources::compile_argv;
+use crate::bindings::key_bindings_dispatch as dispatch_binding;
+use crate::bindings::{key_bindings_get, key_bindings_get_table};
 use crate::cfg::{
     cfg_add_cause, cfg_client as configuration_client, cfg_finished as configuration_finished,
     cfg_forget_client as forget_configuration_client, start_cfg as start_configuration,
 };
-use crate::bindings::key_bindings_dispatch as dispatch_binding;
-use crate::actions::log_argv;
-use crate::reactor::Lane;
-use crate::actions::sources::compile_argv;
-use crate::bindings::{key_bindings_get, key_bindings_get_table};
 use crate::compat::imsg::imsg_get_fd;
 use crate::compat::imsg::msg_command;
 use crate::control::{
@@ -48,8 +46,11 @@ use crate::log::{fatal, log_cstr, log_debug, log_get_level, log_hex, log_pointer
 use crate::menu::{menu_close, menu_get_cursor, menu_key, menu_screen};
 use crate::names::check_window_name;
 use crate::options::{options_get_command, options_get_number, options_get_string};
-use crate::proc::{bytes_of, imsg_string, proc_add_peer, proc_kill_peer, proc_remove_peer, proc_send};
+use crate::proc::{
+    bytes_of, imsg_string, proc_add_peer, proc_kill_peer, proc_remove_peer, proc_send,
+};
 use crate::prompt::prompt_free;
+use crate::reactor::enqueue;
 use crate::reactor::{bufferevent_enable, defer};
 use crate::resize::{recalculate_size, recalculate_sizes};
 use crate::screen::screen_mode_display;
@@ -57,7 +58,10 @@ use crate::screen_redraw::{redraw_pane, redraw_pane_scrollbar, redraw_screen};
 use crate::server::{
     current_time, server_add_accept, server_add_message, server_proc, server_update_socket,
 };
-use crate::server_fn::{server_check_unattached, server_redraw_window_borders, server_status_window};
+use crate::server_fn::{
+    server_check_unattached, server_redraw_window_borders, server_status_window,
+};
+use crate::wait::wait_for_client_lost as client_lost;
 pub use api::Client;
 pub use model::client;
 
@@ -671,7 +675,6 @@ fn server_client_lost(client_owner: &ClientRef) {
         log_pointer(Rc::as_ptr(client_owner))
     ));
     client_lost(client_owner);
-    Lane::drive(Some(client_owner));
     if client_owner.borrow().flags & CLIENT_ATTACHED as uint64_t != 0 {
         server_client_attached_lost(client_owner);
         events_fire_client(c"client-detached", std::rc::Rc::clone(client_owner));
@@ -2143,10 +2146,8 @@ fn server_client_prepare_key(
         Some(owner.clone())
     };
     let queued_event = QueuedKeyEvent(owned, client_owner);
-    let target = crate::reactor::LaneTarget::for_client(exec_client.upgrade().as_ref());
     Some(Box::pin(async move {
         let next = server_client_key_callback(queued_event, exec_client);
-        target.step();
         if let Some(next) = next {
             next.await;
         }
@@ -2156,7 +2157,7 @@ fn server_client_handle_key(owner: &ClientRef, event: Box<key_event>) -> ::core:
     let Some(fut) = server_client_prepare_key(owner, event, Rc::downgrade(owner), false) else {
         return 0;
     };
-    Lane::push(Some(owner), fut);
+    enqueue(Some(owner), fut);
     1
 }
 fn server_client_prepare_sent_key(
@@ -3098,6 +3099,7 @@ async fn server_client_default_command(client: ClientWeak) {
     }
 }
 fn server_client_command_done(client: ClientWeak) {
+    crate::control::next_control_guard_stamp();
     let c_owner = client.upgrade().expect("live client");
     let flags = c_owner.borrow().flags;
     if !flags & CLIENT_ATTACHED as uint64_t != 0 {
@@ -3143,9 +3145,9 @@ fn server_client_dispatch_command(owner: &ClientRef, imsg: &mut imsg) -> ::core:
         argc = ::core::ffi::c_int::try_from(argv.len()).expect("argv length exceeds c_int");
         if argc == 0 as ::core::ffi::c_int {
             let weak = Rc::downgrade(owner);
-            Lane::push(Some(owner), server_client_default_command(weak));
+            enqueue(Some(owner), server_client_default_command(weak));
             let weak = Rc::downgrade(owner);
-            Lane::push(Some(owner), async move {
+            enqueue(Some(owner), async move {
                 server_client_command_done(weak);
             });
             return 0 as ::core::ffi::c_int;
@@ -3159,17 +3161,17 @@ fn server_client_dispatch_command(owner: &ClientRef, imsg: &mut imsg) -> ::core:
                 if owner.borrow().flags & CLIENT_READONLY as uint64_t != 0 && !commands.read_only()
                 {
                     let weak = Rc::downgrade(owner);
-                    Lane::push(Some(owner), async move {
+                    enqueue(Some(owner), async move {
                         server_client_read_only(weak);
                     });
                 } else {
                     let ctx = crate::actions::Context::new(Rc::downgrade(owner), None, None, 0);
-                    Lane::push(Some(owner), async move {
+                    enqueue(Some(owner), async move {
                         let _ = crate::actions::run(commands, ctx).await;
                     });
                 }
                 let weak = Rc::downgrade(owner);
-                Lane::push(Some(owner), async move {
+                enqueue(Some(owner), async move {
                     server_client_command_done(weak);
                 });
                 return 0 as ::core::ffi::c_int;
@@ -3180,7 +3182,7 @@ fn server_client_dispatch_command(owner: &ClientRef, imsg: &mut imsg) -> ::core:
     }
     let error = cause.expect("command error");
     let weak = Rc::downgrade(owner);
-    Lane::push(Some(owner), async move {
+    enqueue(Some(owner), async move {
         ClientRef::report_error(weak.upgrade().as_ref(), None, |out| {
             write_cstr(out, error.as_c_str())
         });
@@ -3786,7 +3788,7 @@ mod key_event_owner_tests {
 impl Drop for client {
     fn drop(&mut self) {
         log_debug(format_args!("free client {}", log_pointer(self)));
-        self.lane.clear();
+        drop(std::mem::take(&mut self.commands));
         assert!(
             crate::file::client_files_is_empty(&self.files),
             "client file index still contains live records at client teardown"
@@ -3817,8 +3819,8 @@ pub mod queue_test_clients {
 #[cfg(feature = "test-support")]
 pub mod lost_queue_tests {
     use super::{
-        CLIENT_DEAD, ClientRef, Lane, Rc, client, queue_test_clients, server_client_retire,
-        uint64_t,
+        client, enqueue, queue_test_clients, server_client_retire, uint64_t, ClientRef, Rc,
+        CLIENT_DEAD,
     };
     use std::cell::Cell;
     use std::rc::Weak;
@@ -3833,20 +3835,21 @@ pub mod lost_queue_tests {
     fn append_suffix(owner: &ClientRef, ran: &Rc<Cell<bool>>, released: &Rc<Cell<bool>>) {
         let ran = ran.clone();
         let capture = SetOnDrop(released.clone());
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _capture = capture;
             ran.set(true);
         });
     }
 
     pub fn dropping_a_lost_client_drops_its_suspended_future() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = queue_test_clients::with_queue();
         let (tx, rx) = tiri_rt::oneshot::channel::<()>();
         let (body_ran, future_released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         let (body, guard) = (body_ran.clone(), SetOnDrop(future_released.clone()));
         let head_guard = Rc::new(());
         let head = Rc::downgrade(&head_guard);
-        Lane::push(Some(&owner), async move {
+        enqueue(Some(&owner), async move {
             let _head = head_guard;
             let _guard = guard;
             let _ = rx.await;
@@ -3854,9 +3857,9 @@ pub mod lost_queue_tests {
         });
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         append_suffix(&owner, &ran, &released);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         owner.borrow_mut().flags |= CLIENT_DEAD as uint64_t;
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
 
         let client = Rc::downgrade(&owner);
         drop(owner);
@@ -3871,6 +3874,7 @@ pub mod lost_queue_tests {
     }
 
     fn suspend_holding_client<F: std::future::Future<Output = ()> + 'static>(
+        runtime: &mut crate::reactor::TestRuntime,
         future: impl FnOnce(ClientRef) -> F + 'static,
     ) -> (std::rc::Weak<std::cell::RefCell<client>>, Weak<()>) {
         let owner = queue_test_clients::with_queue();
@@ -3878,11 +3882,11 @@ pub mod lost_queue_tests {
         let head_guard = Rc::new(());
         let head = Rc::downgrade(&head_guard);
         let inner = future(held);
-        Lane::push(Some(&owner), async move {
+        enqueue(Some(&owner), async move {
             let _head = head_guard;
             inner.await;
         });
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let client = Rc::downgrade(&owner);
         drop(owner);
         assert!(client.upgrade().is_some(), "the future holds the client");
@@ -3890,26 +3894,30 @@ pub mod lost_queue_tests {
     }
 
     pub fn a_completed_future_may_release_its_own_client() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let (tx, mut rx) = tiri_rt::oneshot::channel::<()>();
         let ran = Rc::new(Cell::new(false));
         let body = ran.clone();
-        let (client, head) = suspend_holding_client(move |held| {
+        let (client, head) = suspend_holding_client(&mut runtime, move |held| {
             std::future::poll_fn(move |cx| {
                 let _ = &held;
                 std::future::Future::poll(std::pin::Pin::new(&mut rx), cx).map(|_| body.set(true))
             })
         });
         tx.send(()).unwrap();
+        assert!(!ran.get());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
     }
 
     pub fn a_body_may_release_its_own_client_while_polled() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let (tx, rx) = tiri_rt::oneshot::channel::<()>();
         let ran = Rc::new(Cell::new(false));
         let body = ran.clone();
-        let (client, head) = suspend_holding_client(move |held| async move {
+        let (client, head) = suspend_holding_client(&mut runtime, move |held| async move {
             let _ = rx.await;
             let client = Rc::downgrade(&held);
             drop(held);
@@ -3917,13 +3925,15 @@ pub mod lost_queue_tests {
             body.set(true);
         });
         tx.send(()).unwrap();
+        assert!(!ran.get());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
     }
 
     pub fn dropping_a_lost_client_cancels_a_file_backed_wait() {
-        let runtime = tiri_rt::Runtime::new().unwrap();
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();
             let cancelled = Rc::new(Cell::new(false));
@@ -3932,7 +3942,7 @@ pub mod lost_queue_tests {
             let observed_file = file.clone();
             let head_guard = Rc::new(());
             let head = Rc::downgrade(&head_guard);
-            Lane::push(Some(&owner), async move {
+            enqueue(Some(&owner), async move {
                 let _head = head_guard;
                 let wait = crate::file::file_read_wait(None, c"/dev/null", |file| {
                     observed_file.set(file);
@@ -3947,39 +3957,46 @@ pub mod lost_queue_tests {
             });
             let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
             append_suffix(&owner, &ran, &released);
-            assert_eq!(Lane::drive(Some(&owner)), 0, "local completion must be deferred");
-            assert!(head.upgrade().is_some());
-
-            owner.borrow_mut().flags |= CLIENT_DEAD as uint64_t;
-            drop(owner);
+            let client = Rc::downgrade(&owner);
+            let _retire = tiri_rt::Handle::current()
+                .spawn(async move {
+                    owner.borrow_mut().flags |= CLIENT_DEAD as uint64_t;
+                    drop(owner);
+                })
+                .unwrap();
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+            assert!(client.upgrade().is_none());
             assert!(head.upgrade().is_none());
             assert!(cancelled.get());
             assert!(released.get());
             assert!(!ran.get());
             let file = file.take();
-            crate::reactor::shutdown_runtime(runtime);
+            drop(runtime);
             assert!(file.upgrade().is_none());
         }
     }
 
-    fn lose_with_suspended_head(owner: &ClientRef) -> (Weak<()>, Rc<Cell<bool>>) {
+    fn lose_with_suspended_head(
+        runtime: &mut crate::reactor::TestRuntime,
+        owner: &ClientRef,
+    ) -> (Weak<()>, Rc<Cell<bool>>) {
         let released = Rc::new(Cell::new(false));
         let guard = SetOnDrop(released.clone());
         let head_guard = Rc::new(());
         let head = Rc::downgrade(&head_guard);
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _head = head_guard;
             let _guard = guard;
             std::future::pending::<()>().await;
         });
-        assert_eq!(Lane::drive(Some(owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         owner.borrow_mut().flags |= CLIENT_DEAD as uint64_t;
-        assert_eq!(Lane::drive(Some(owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         (head, released)
     }
 
     pub fn a_client_retired_inside_a_callback_is_freed_from_dispatch() {
-        let mut runtime = tiri_rt::Runtime::new().unwrap();
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = queue_test_clients::with_queue();
         let client = Rc::downgrade(&owner);
         let inside = client.clone();
@@ -3998,10 +4015,10 @@ pub mod lost_queue_tests {
     }
 
     pub fn retiring_a_lost_client_cancels_its_suspended_item_from_dispatch() {
-        let mut runtime = tiri_rt::Runtime::new().unwrap();
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();
-            let (head, released) = lose_with_suspended_head(&owner);
+            let (head, released) = lose_with_suspended_head(&mut runtime, &owner);
             let client = Rc::downgrade(&owner);
             server_client_retire(owner);
             assert!(client.upgrade().is_some());
@@ -4015,13 +4032,13 @@ pub mod lost_queue_tests {
     }
 
     pub fn runtime_shutdown_releases_a_pending_retirement() {
-        let runtime = tiri_rt::Runtime::new().unwrap();
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();
-            let (head, released) = lose_with_suspended_head(&owner);
+            let (head, released) = lose_with_suspended_head(&mut runtime, &owner);
             let client = Rc::downgrade(&owner);
             server_client_retire(owner);
-            crate::reactor::shutdown_runtime(runtime);
+            drop(runtime);
             assert!(client.upgrade().is_none());
             assert!(head.upgrade().is_none());
             assert!(released.get());

@@ -131,7 +131,6 @@ pub mod load_buffer_tests {
     use std::rc::{Rc, Weak};
     use std::time::Duration;
     use tiri_core::paste::{paste_buffer_data, paste_get_name};
-    use tiri_core::reactor::Lane;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::tiri_buffer::SegmentedBuf;
 
@@ -142,6 +141,7 @@ pub mod load_buffer_tests {
     }
 
     fn append_load(
+        runtime: &mut tiri_core::reactor::TestRuntime,
         owner: &ClientRef,
         done: impl std::future::Future<Output = Option<FileOutcome>> + 'static,
         cdata: cmd_load_buffer_data,
@@ -149,18 +149,19 @@ pub mod load_buffer_tests {
         let head = spawn_invocation(Some(owner), move |cmd_ref, inv| {
             Box::pin(cmd_load_buffer_wait(cmd_ref, inv, done, cdata))
         });
-        assert_eq!(Lane::drive(Some(owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head
     }
 
-    pub fn a_reported_file_is_stored_inside_the_send() {
+    pub fn a_reported_file_is_stored_when_polled() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
         let cdata = cmd_load_buffer_data {
             client: None,
             name: Some(c"loaded".to_owned()),
         };
-        let head = append_load(&owner, rx, cdata);
+        let head = append_load(&mut runtime, &owner, rx, cdata);
         assert!(buffer(c"loaded").is_none());
         let outcome = FileOutcome {
             path: Some(c"input".to_owned()),
@@ -168,13 +169,14 @@ pub mod load_buffer_tests {
             buffer: SegmentedBuf::from(b"hello".to_vec()),
         };
         assert!(tx.send(outcome).is_ok());
+        assert!(buffer(c"loaded").is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(buffer(c"loaded").as_deref(), Some(&b"hello"[..]));
-        Lane::drive(Some(&owner));
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_local_file_is_stored_one_runtime_turn_later() {
-        let mut runtime = tiri_core::tiri_rt::Runtime::new().unwrap();
+    pub fn a_local_file_completion_is_scheduled() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let path = std::env::temp_dir().join(format!("tiri-load-{}", std::process::id()));
             std::fs::write(&path, b"local").unwrap();
@@ -184,28 +186,30 @@ pub mod load_buffer_tests {
                 client: None,
                 name: Some(c"local".to_owned()),
             };
-            let head = append_load(&owner, file_read_wait(None, &path, |_| None), cdata);
-            assert!(buffer(c"local").is_none(), "not in the dispatching pass");
+            let wait = file_read_wait(None, &path, |_| None);
+            assert!(buffer(c"local").is_none(), "not before polling");
+            let head = append_load(&mut runtime, &owner, wait, cdata);
             runtime.poll(Some(Duration::ZERO)).unwrap();
             assert_eq!(buffer(c"local").as_deref(), Some(&b"local"[..]));
-            Lane::drive(Some(&owner));
+            runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(head.upgrade().is_none());
             std::fs::remove_file(path.to_str().unwrap()).unwrap();
         }
-        tiri_core::reactor::shutdown_runtime(runtime);
+        drop(runtime);
     }
 
     pub fn a_dead_file_client_releases_the_target_client_and_parks() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
         let cdata = cmd_load_buffer_data {
             client: Some(owner.clone()),
             name: Some(c"lost".to_owned()),
         };
-        let head = append_load(&owner, rx, cdata);
+        let head = append_load(&mut runtime, &owner, rx, cdata);
         drop(tx);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(Rc::strong_count(&owner), 1, "the data is released");
-        assert_eq!(Lane::drive(Some(&owner)), 0);
         assert!(head.upgrade().is_some(), "the command stays blocked");
         let client = Rc::downgrade(&owner);
         drop(owner);

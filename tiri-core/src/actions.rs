@@ -197,3 +197,4 @@ pub use crate::compat::imsg::{unpack_argv, InvalidArgv};
 pub const REPEAT_STATE: i32 = 1;
 pub const CONTROL_REPLY: i32 = 2;
 pub const NO_HOOKS: i32 = 4;
+pub const GLOBAL_HOOK_CONTEXT: i32 = 8;

@@ -1,5 +1,4 @@
 use crate::actions::Target;
-use crate::reactor::Lane;
 use crate::arguments::{args, args_count, args_get, args_has, args_string};
 use crate::format::{
     format_add, format_create, format_defaults, format_expand_cstring, format_single_cstring,
@@ -16,6 +15,7 @@ use crate::mode_tree::{
 use crate::mode_tree::{mode_tree_data, mode_tree_help_info, mode_tree_item, ModeTreeItemData};
 use crate::options::options_get_string;
 use crate::options::OptionsScope;
+use crate::reactor::enqueue;
 use crate::resize::recalculate_sizes;
 use crate::screen_write::{
     screen_write_box, screen_write_clearcharacter, screen_write_cursormove, screen_write_hline,
@@ -32,16 +32,16 @@ use crate::shared::abi::{u_char, u_int, u_short, uint64_t};
 use crate::shared::client::ClientRef;
 use crate::shared::format::format_tree;
 use crate::shared::format::{FORMAT_NONE, FORMAT_PANE, FORMAT_WINDOW};
-use crate::shared::grid::{GRID_ATTR_CHARSET, grid_cell, utf8_data};
+use crate::shared::grid::{grid_cell, utf8_data, GRID_ATTR_CHARSET};
 use crate::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_NONE, KEYC_RIGHT,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN, key_code,
+    key_code, KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_NONE,
+    KEYC_RIGHT, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN,
 };
 use crate::shared::layout::BOX_LINES_DEFAULT;
 use crate::shared::menu::menu_item;
 use crate::shared::mouse::mouse_event;
 use crate::shared::pane::window_pane;
-use crate::shared::prompt::{PROMPT_TYPE_COMMAND, prompt_key_result};
+use crate::shared::prompt::{prompt_key_result, PROMPT_TYPE_COMMAND};
 use crate::shared::prompt::{
     prompt_result, PROMPT_ACCEPT, PROMPT_CLOSE, PROMPT_NOFORMAT, PROMPT_SINGLE,
 };
@@ -49,7 +49,7 @@ use crate::shared::screen::screen;
 use crate::shared::screen_write::screen_write_ctx;
 use crate::shared::session::SessionRef;
 use crate::shared::sort::sort_criteria;
-use crate::shared::sort::{SORT_ACTIVITY, SORT_END, SORT_INDEX, SORT_NAME, sort_order};
+use crate::shared::sort::{sort_order, SORT_ACTIVITY, SORT_END, SORT_INDEX, SORT_NAME};
 use crate::shared::tree::RB_NEGINF;
 use crate::shared::window::WindowRef;
 use crate::shared::window::{window_mode, window_mode_entry, winlink, ModeCell};
@@ -1929,7 +1929,7 @@ fn window_tree_command_done(mode: TreeMode) {
 }
 fn window_tree_enqueue_command_done(client_owner: Option<&ClientRef>, mode: &TreeMode) {
     let mode = mode.clone();
-    Lane::push(client_owner, async move {
+    enqueue(client_owner, async move {
         window_tree_command_done(mode);
     });
 }

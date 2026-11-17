@@ -2176,10 +2176,10 @@ mod pane_prompt_data_tests {
 #[cfg(feature = "test-support")]
 pub mod wait_close_tests {
     use super::{
-        ClientRef, ExitStatusExt, PANE_EXITED, Rc, SIGHUP, Weak, WindowPane, pid_t, pty,
-        window_pane, window_pane_tree,
+        pid_t, pty, window_pane, window_pane_tree, ClientRef, ExitStatusExt, Rc, Weak, WindowPane,
+        PANE_EXITED, SIGHUP,
     };
-    use crate::reactor::{Lane, LaneTarget};
+    use crate::reactor::enqueue;
     use crate::server_client::queue_test_clients as clients;
     use crate::session::session_new_for_test;
     use std::cell::{Cell, RefCell};
@@ -2187,27 +2187,26 @@ pub mod wait_close_tests {
     use std::process::ExitStatus;
 
     fn waiting_head(
+        runtime: &mut crate::reactor::TestRuntime,
         owner: &ClientRef,
         pane: &Rc<RefCell<window_pane>>,
         ran: &Rc<Cell<bool>>,
     ) -> Weak<()> {
         let guard = Rc::new(());
         let head = Rc::downgrade(&guard);
-        let target = LaneTarget::for_client(Some(owner));
         let wait = pane.wait_for(
             crate::shared::pane::PaneWaitFor::ProcessExit,
             Rc::downgrade(owner),
         );
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _guard = guard;
             wait.await;
-            target.yield_to_drive().await;
         });
         let ran = ran.clone();
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             ran.set(true);
         });
-        assert_eq!(Lane::drive(Some(owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head
     }
 
@@ -2224,15 +2223,20 @@ pub mod wait_close_tests {
         pane
     }
 
-    fn reap(owner: &ClientRef, pid: pid_t, status: i32) -> i32 {
+    fn reap(
+        runtime: &mut crate::reactor::TestRuntime,
+        owner: &ClientRef,
+        pid: pid_t,
+        status: i32,
+    ) -> i32 {
         let ran = Rc::new(Cell::new(false));
         let pane = draining_pane(pid);
-        let head = waiting_head(owner, &pane, &ran);
+        let head = waiting_head(runtime, owner, &pane, &ran);
         assert!(pane.process_exited(pid, ExitStatus::from_raw(status)));
         assert!(pane.borrow().wait_close.is_none());
         let retval = clients::return_value(owner);
         assert!(!ran.get());
-        assert_eq!(Lane::drive(Some(owner)), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
         pane.destroy();
@@ -2240,29 +2244,38 @@ pub mod wait_close_tests {
     }
 
     pub fn process_exit_reports_its_status_to_a_sessionless_waiter_and_resumes_it() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        assert_eq!(reap(&owner, 4242, 5 << 8), 5);
-        assert_eq!(reap(&owner, 4243, libc::SIGTERM), 128 + libc::SIGTERM);
+        assert_eq!(reap(&mut runtime, &owner, 4242, 5 << 8), 5);
+        assert_eq!(
+            reap(&mut runtime, &owner, 4243, libc::SIGTERM),
+            128 + libc::SIGTERM
+        );
         let session = session_new_for_test();
         clients::attach(&owner, Some(&session));
-        assert_eq!(reap(&owner, 4244, 7 << 8), 128 + libc::SIGTERM);
+        assert_eq!(
+            reap(&mut runtime, &owner, 4244, 7 << 8),
+            128 + libc::SIGTERM
+        );
         clients::attach(&owner, None);
     }
 
     pub fn destroying_a_waited_pane_before_its_exit_reports_sighup() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let ran = Rc::new(Cell::new(false));
         let pane = draining_pane(4245);
-        let head = waiting_head(&owner, &pane, &ran);
+        let head = waiting_head(&mut runtime, &owner, &pane, &ran);
         pane.destroy();
         assert_eq!(clients::return_value(&owner), 128 + SIGHUP);
         assert!(!ran.get());
-        assert_eq!(Lane::drive(Some(&owner)), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
     pub fn a_cancelled_waiter_keeps_an_exited_pane_until_its_status_is_ready() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let ran = Rc::new(Cell::new(false));
         let pane = window_pane::new();
@@ -2273,7 +2286,7 @@ pub mod wait_close_tests {
         }
         window_pane_tree::insert(Rc::clone(&pane));
         assert!(pane.destroy_ready());
-        let head = waiting_head(&owner, &pane, &ran);
+        let head = waiting_head(&mut runtime, &owner, &pane, &ran);
         assert!(!pane.destroy_ready());
         let client = Rc::downgrade(&owner);
         drop(owner);
@@ -2295,13 +2308,14 @@ pub mod wait_close_tests {
 #[cfg(feature = "test-support")]
 pub mod input_wait_tests {
     use super::{
-        Client, ClientRef, FileOutcome, Rc, Weak, WindowPane, u_int, uint64_t, window_pane,
-        window_pane_input_complete, window_pane_tree,
+        u_int, uint64_t, window_pane, window_pane_input_complete, window_pane_tree, Client,
+        ClientRef, FileOutcome, Rc, Weak, WindowPane,
     };
-    use crate::reactor::{Lane, LaneTarget};
+    use crate::reactor::enqueue;
     use crate::server_client::queue_test_clients as clients;
 
     fn append_input(
+        runtime: &mut crate::reactor::TestRuntime,
         owner: &ClientRef,
         done: tiri_rt::oneshot::Receiver<FileOutcome>,
         wp: u_int,
@@ -2309,13 +2323,11 @@ pub mod input_wait_tests {
         let client = Rc::downgrade(owner);
         let guard = Rc::new(());
         let head = Rc::downgrade(&guard);
-        let target = LaneTarget::for_client(Some(owner));
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _guard = guard;
             window_pane_input_complete(done, Weak::new(), client, wp).await;
-            target.yield_to_drive().await;
         });
-        assert_eq!(Lane::drive(Some(owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head
     }
 
@@ -2332,39 +2344,43 @@ pub mod input_wait_tests {
     }
 
     pub fn input_ending_with_its_pane_resumes_the_command() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let pane = window_pane::new();
         window_pane_tree::insert(Rc::clone(&pane));
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&owner, rx, pane.borrow().id);
+        let head = append_input(&mut runtime, &owner, rx, pane.borrow().id);
         assert!(tx.send(eof()).is_ok());
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(!exiting(&owner));
         pane.destroy();
     }
 
     pub fn input_ending_after_its_pane_is_gone_exits_the_client_and_parks() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let pane = window_pane::new();
         window_pane_tree::insert(Rc::clone(&pane));
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&owner, rx, pane.borrow().id);
+        let head = append_input(&mut runtime, &owner, rx, pane.borrow().id);
         pane.destroy();
         assert!(tx.send(eof()).is_ok());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(exiting(&owner));
         assert_eq!(clients::return_value(&owner), 1);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_some(), "nothing after the input runs");
     }
 
     pub fn a_dead_file_client_parks_without_exiting() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&owner, rx, u_int::MAX);
+        let head = append_input(&mut runtime, &owner, rx, u_int::MAX);
         drop(tx);
         assert!(!exiting(&owner));
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_some());
         drop(owner);
         assert!(head.upgrade().is_none());

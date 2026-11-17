@@ -1,6 +1,5 @@
 use crate::actions::sources::{capitalize_error, compile};
-use crate::actions::{Context, mouse_at, replace_template};
-use crate::reactor::Lane;
+use crate::actions::{mouse_at, replace_template, Context};
 use crate::arguments::{args, args_count, args_get, args_has, args_string};
 use crate::format::bytes::write_cstr;
 use crate::format::{format_create, format_defaults, format_expand_cstring};
@@ -12,6 +11,7 @@ use crate::prompt::{
     prompt_create, prompt_draw, prompt_incremental_start, prompt_key, prompt_mouse,
     prompt_set_options, prompt_update,
 };
+use crate::reactor::enqueue;
 use crate::screen::{screen_init, screen_resize};
 use crate::screen_write::{
     screen_write_cell, screen_write_clearendofline, screen_write_clearscreen,
@@ -572,7 +572,7 @@ fn window_switch_run_command(
             Ok(program) => {
                 let client = client_owner.map_or_else(std::rc::Weak::new, Rc::downgrade);
                 let ctx = Context::new(client, Some(&fs), None, 0 as ::core::ffi::c_int);
-                Lane::push(client_owner, async move {
+                enqueue(client_owner, async move {
                     let _ = crate::actions::run(program, ctx).await;
                 });
             }

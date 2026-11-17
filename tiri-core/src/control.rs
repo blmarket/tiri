@@ -1,5 +1,5 @@
 use crate::actions::sources::compile;
-use crate::actions::{CONTROL_REPLY, Context};
+use crate::actions::{Context, CONTROL_REPLY};
 use crate::format::bytes::format_message_with;
 use crate::format::bytes::write_cstr;
 use crate::log::{fatalx, log_bytes, log_cstr, log_cstr_n, log_debug};
@@ -8,8 +8,8 @@ use crate::monitor::{
     monitor_type, MONITOR_NOTIFY_INITIAL,
 };
 use crate::reactor::{
-    Lane, bufferevent_disable, bufferevent_enable, bufferevent_get_input, bufferevent_write,
-    bufferevent_write_buffer,
+    bufferevent_disable, bufferevent_enable, bufferevent_get_input, bufferevent_write,
+    bufferevent_write_buffer, enqueue,
 };
 use crate::server_client::Client as _;
 use crate::session::Session;
@@ -638,13 +638,13 @@ fn control_read_callback(owner: &ClientRef) {
             match compile(source) {
                 Ok(program) => {
                     let ctx = Context::new(Rc::downgrade(owner), None, None, CONTROL_REPLY);
-                    Lane::push(Some(owner), async move {
+                    enqueue(Some(owner), async move {
                         let _ = crate::actions::run(program, ctx).await;
                     });
                 }
                 Err(error) => {
                     let client = Rc::downgrade(owner);
-                    Lane::push(Some(owner), async move {
+                    enqueue(Some(owner), async move {
                         control_error(client, Some(error));
                     });
                 }

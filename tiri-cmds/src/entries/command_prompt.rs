@@ -14,23 +14,23 @@ use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use tiri_core::actions::Context;
 use tiri_core::arguments::{
-    ARGS_PARSE_COMMANDS_OR_STRING, ArgsParseError, args, args_count, args_get, args_has,
-    args_parse, args_parse_type,
+    args, args_count, args_get, args_has, args_parse, args_parse_type, ArgsParseError,
+    ARGS_PARSE_COMMANDS_OR_STRING,
 };
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::prompt::prompt_type;
-use tiri_core::reactor::Lane;
+use tiri_core::reactor::enqueue;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int};
 use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::pane::window_pane;
 use tiri_core::shared::prompt::{
-    PROMPT_BSPACE_EXIT, PROMPT_CLOSE, PROMPT_CONTINUE, PROMPT_INCREMENTAL, PROMPT_ISPANE,
-    PROMPT_KEY, PROMPT_NOFREEZE, PROMPT_NUMERIC, PROMPT_SINGLE, prompt_result,
+    prompt_key_result, prompt_type, PROMPT_KEY_CLOSE, PROMPT_KEY_MOVE, PROMPT_TYPE_COMMAND,
+    PROMPT_TYPE_INVALID,
 };
 use tiri_core::shared::prompt::{
-    PROMPT_KEY_CLOSE, PROMPT_KEY_MOVE, PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID, prompt_key_result,
-    prompt_type,
+    prompt_result, PROMPT_BSPACE_EXIT, PROMPT_CLOSE, PROMPT_CONTINUE, PROMPT_INCREMENTAL,
+    PROMPT_ISPANE, PROMPT_KEY, PROMPT_NOFREEZE, PROMPT_NUMERIC, PROMPT_SINGLE,
 };
 use tiri_core::status::{status_prompt_set, status_prompt_update};
 use tiri_core::text::action_helpers::append_argv as cmd_append_argv;
@@ -328,7 +328,7 @@ fn cmd_command_prompt_callback(
                     Err(error) => {
                         let err_msg = error.expect("command error");
                         let client_for_err = c_owner.cloned();
-                        Lane::push(c_owner, async move {
+                        enqueue(c_owner, async move {
                             ClientRef::report_error(client_for_err.as_ref(), None, |out| {
                                 write_cstr(out, err_msg.as_c_str())
                             });

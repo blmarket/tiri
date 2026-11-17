@@ -1,16 +1,16 @@
 use crate::actions::sources::compile_file;
 use crate::actions::{Context, PARSE_ONLY, PARSE_QUIET};
-use crate::reactor::{Lane, LaneTarget};
 use crate::control::control_notify_write;
 use crate::format::bytes::{format_message_with, write_cstr};
 use crate::log::{log_cstr, log_debug};
 use crate::prompt_history::prompt_load_history;
+use crate::reactor::enqueue;
 use crate::server_client::Client as _;
 use crate::server_client::ClientRegistry;
-use crate::session::Session as _;
 use crate::session::sessions;
+use crate::session::Session as _;
 use crate::shared::abi::uint64_t;
-use crate::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
+use crate::shared::client::{ClientRef, ClientWeak, CLIENT_CONTROL};
 use crate::shared::errno::ErrorText;
 use crate::shared::session::SessionRef;
 use crate::window::Window as _;
@@ -65,14 +65,13 @@ pub fn cfg_forget_client(client: &ClientRef) {
     }
 }
 
-async fn cfg_client_wait(target: LaneTarget) {
+async fn cfg_client_wait() {
     if !cfg_finished() {
         let (done, receiver) = crate::tiri_rt::oneshot::channel();
         drop(CFG_WAITER.replace(Some(done)));
         if receiver.await.is_none() {
             std::future::pending::<()>().await;
         }
-        target.yield_to_drive().await;
     }
 }
 
@@ -97,14 +96,13 @@ pub fn start_cfg() {
             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
     );
     if let Some(owner) = registry_c_owner.as_ref() {
-        let target = LaneTarget::for_client(Some(owner));
-        Lane::push(Some(owner), cfg_client_wait(target));
+        enqueue(Some(owner), cfg_client_wait());
     }
     let flags = if CFG_QUIET.get() { PARSE_QUIET } else { 0 };
     for path in cfg_files() {
         load_cfg(path, registry_c_owner.as_ref(), flags);
     }
-    Lane::push(None, async {
+    enqueue(None, async {
         cfg_done();
     });
 }
@@ -145,7 +143,7 @@ pub fn load_cfg(
     }
     let mut context = Context::new(std::rc::Weak::new(), None, None, 0);
     context.add_format(c"current_file", path);
-    Lane::push(None, async move {
+    enqueue(None, async move {
         let _ = crate::actions::run(commands, context).await;
     });
     0
@@ -220,12 +218,11 @@ pub fn cfg_show_causes(s_owner: Option<&SessionRef>) {
 #[cfg(any(test, feature = "test-support"))]
 pub mod cfg_wait_tests {
     use super::{
-        CFG_FINISHED, CFG_WAITER, ClientRef, Lane, LaneTarget, cfg_client_wait, cfg_done,
-        cfg_finished,
+        cfg_client_wait, cfg_done, cfg_finished, enqueue, ClientRef, CFG_FINISHED, CFG_WAITER,
     };
-    use crate::options::{OptionsScope, options_table};
-    use crate::server_client::Client as _;
+    use crate::options::{options_table, OptionsScope};
     use crate::server_client::queue_test_clients;
+    use crate::server_client::Client as _;
     use crate::shared::client::CLIENT_DEAD;
     use std::cell::Cell;
     use std::rc::{Rc, Weak};
@@ -262,13 +259,12 @@ pub mod cfg_wait_tests {
     ) -> Weak<()> {
         let guard = Rc::new(());
         let head = Rc::downgrade(&guard);
-        let target = LaneTarget::for_client(Some(owner));
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _guard = guard;
-            cfg_client_wait(target).await;
+            cfg_client_wait().await;
         });
         let (ran, capture) = (ran.clone(), SetOnDrop(released.clone()));
-        Lane::push(Some(owner), async move {
+        enqueue(Some(owner), async move {
             let _capture = &capture;
             ran.set(true);
         });
@@ -276,11 +272,12 @@ pub mod cfg_wait_tests {
     }
 
     pub fn cfg_done_resumes_the_waiting_startup_client() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         let head = startup_queue(&owner, &ran, &released);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(CFG_WAITER.with_borrow(|waiter| waiter.as_ref().is_some_and(|w| !w.is_closed())));
         assert!(!ran.get());
 
@@ -288,30 +285,32 @@ pub mod cfg_wait_tests {
         assert!(cfg_finished());
         assert!(CFG_WAITER.with_borrow(Option::is_none));
         assert!(!ran.get());
-        assert_eq!(Lane::drive(Some(&owner)), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
     pub fn the_startup_client_does_not_wait_for_a_finished_config() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         CFG_FINISHED.set(true);
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         startup_queue(&owner, &ran, &released);
-        assert_eq!(Lane::drive(Some(&owner)), 2);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(CFG_WAITER.with_borrow(Option::is_none));
     }
 
     pub fn a_freed_startup_client_is_not_retained_and_cfg_done_skips_it() {
+        let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         let head = startup_queue(&owner, &ran, &released);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         owner.update_flags(CLIENT_DEAD as u64, 0);
-        assert_eq!(Lane::drive(Some(&owner)), 0);
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
 
         let client = Rc::downgrade(&owner);
         drop(owner);

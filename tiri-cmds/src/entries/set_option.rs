@@ -300,9 +300,10 @@ fn cmd_set_option_exec<'a, 'ctx>(
             if tasks.is_empty() {
                 return ExecOutcome::ok();
             }
-            return ExecOutcome::tail(move |_| {
+            return ExecOutcome::tail(move |ctx| {
                 Box::pin(async move {
-                    for (program, hook_ctx) in tasks {
+                    for (program, mut hook_ctx) in tasks {
+                        hook_ctx.flags |= ctx.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT;
                         let _ = crate::cmd::run::run(program, hook_ctx).await;
                     }
                 })

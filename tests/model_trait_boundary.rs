@@ -622,10 +622,10 @@ fn client_fields_remain_private_to_the_implementation_module() {
 
 #[test]
 fn queued_items_do_not_retain_raw_queue_component_pointers() {
-    let source = std::fs::read_to_string("tiri-core/src/reactor/lane.rs").unwrap();
+    let source = std::fs::read_to_string("tiri-core/src/reactor/queue.rs").unwrap();
     let syntax = syn::parse_file(&source).unwrap();
-    struct LanePointers;
-    impl<'ast> Visit<'ast> for LanePointers {
+    struct QueuePointers;
+    impl<'ast> Visit<'ast> for QueuePointers {
         fn visit_type_ptr(&mut self, ty: &'ast syn::TypePtr) {
             if let Type::Path(path) = &*ty.elem {
                 assert!(
@@ -633,8 +633,8 @@ fn queued_items_do_not_retain_raw_queue_component_pointers() {
                         .path
                         .segments
                         .last()
-                        .is_some_and(|s| s.ident == "Lane"),
-                    "lane pointers must not outlive the Client component borrow"
+                        .is_some_and(|s| s.ident == "CommandQueue"),
+                    "queue pointers must not outlive the Client component borrow"
                 );
             }
             visit::visit_type_ptr(self, ty);
@@ -645,10 +645,10 @@ fn queued_items_do_not_retain_raw_queue_component_pointers() {
         .flat_map(|directory| rust_sources(Path::new(directory)))
     {
         let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        LanePointers.visit_file(&file);
+        QueuePointers.visit_file(&file);
     }
     assert!(syntax.items.iter().any(|item| matches!(item,
-        Item::Enum(target) if target.ident == "LaneTarget")));
+        Item::Struct(queue) if queue.ident == "CommandQueue" && matches!(queue.vis, syn::Visibility::Restricted(_)))));
 }
 
 #[test]

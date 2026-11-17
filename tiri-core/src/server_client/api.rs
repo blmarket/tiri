@@ -100,7 +100,7 @@ pub trait Client {
         &self,
     ) -> std::cell::RefMut<'_, crate::shared::format::format_job_tree>;
 
-    fn borrow_lane_mut(&self) -> std::cell::RefMut<'_, crate::reactor::Lane>;
+    fn enqueue(&self, work: impl std::future::Future<Output = ()> + 'static);
 
     /// Read terminal properties within the guard; release it before model calls,
     /// terminal mutation, formatting, or callback dispatch.
@@ -553,8 +553,8 @@ impl Client for ClientRef {
         self.borrow_mut().cycle_timer = Some(timer);
     }
 
-    fn borrow_lane_mut(&self) -> std::cell::RefMut<'_, crate::reactor::Lane> {
-        std::cell::RefMut::map(self.borrow_mut(), |state| &mut state.lane)
+    fn enqueue(&self, work: impl std::future::Future<Output = ()> + 'static) {
+        self.borrow_mut().commands.push(Box::pin(work));
     }
 
     fn borrow_status(&self) -> std::cell::Ref<'_, crate::shared::status::status_line> {

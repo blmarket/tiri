@@ -1,13 +1,15 @@
 use crate::actions::sources::compile;
 use crate::actions::{Context, Target};
 use crate::format::bytes::write_cstr;
-use crate::reactor::Lane;
-use crate::format::{format_create_defaults, format_single_cstring, format_single_from_state_cstring};
+use crate::format::{
+    format_create_defaults, format_single_cstring, format_single_from_state_cstring,
+};
 use crate::format_draw::{format_trim_right_bytes, format_width};
 use crate::grid::grid_default_cell;
 use crate::key_string::key_string_format;
 use crate::options::options_get_number;
 use crate::options::OptionsScope;
+use crate::reactor::enqueue;
 use crate::screen::screen_init;
 use crate::screen_write::{
     screen_write_box, screen_write_clearscreen, screen_write_menu, screen_write_start,
@@ -20,11 +22,11 @@ use crate::shared::abi::u_int;
 use crate::shared::client::ClientRef;
 use crate::shared::key::key_event;
 use crate::shared::key::{
-    KEYC_BSPACE, KEYC_BTAB, KEYC_CTRL, KEYC_DOWN, KEYC_END, KEYC_HOME, KEYC_MASK_FLAGS,
+    key_code, KEYC_BSPACE, KEYC_BTAB, KEYC_CTRL, KEYC_DOWN, KEYC_END, KEYC_HOME, KEYC_MASK_FLAGS,
     KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_NONE, KEYC_NPAGE, KEYC_PPAGE,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN, KEYC_UP, key_code,
+    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN, KEYC_UP,
 };
-use crate::shared::layout::{BOX_LINES_DEFAULT, BOX_LINES_NONE, box_lines};
+use crate::shared::layout::{box_lines, BOX_LINES_DEFAULT, BOX_LINES_NONE};
 use crate::shared::menu::{
     menu, menu_item, MenuRow, MenuSelection, MENU_NOMOUSE, MENU_STAYOPEN, MENU_TAB,
 };
@@ -562,12 +564,12 @@ pub fn menu_key(
     drop(md);
     match result {
         Ok(program) => {
-            Lane::push(client_owner, async move {
+            enqueue(client_owner, async move {
                 let _ = crate::actions::run(program, ctx).await;
             });
         }
         Err(error) => {
-            Lane::push(client_owner, async move {
+            enqueue(client_owner, async move {
                 ClientRef::report_error(client_weak.upgrade().as_ref(), None, |out| {
                     write_cstr(out, error.as_c_str())
                 });

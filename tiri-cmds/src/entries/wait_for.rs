@@ -170,7 +170,6 @@ pub mod wait_for_tests {
     use crate::cmd::run::test_harness::spawn_invocation;
     use std::cell::RefCell;
     use std::rc::{Rc, Weak};
-    use tiri_core::reactor::Lane;
     use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::shared::client::{CLIENT_DEAD, ClientRef};
@@ -230,9 +229,14 @@ pub mod wait_for_tests {
         &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>>;
 
-    fn run_on(owner: &ClientRef, name: &'static CStr, exec: WaitOp) -> Weak<()> {
+    fn run_on(
+        runtime: &mut tiri_core::reactor::TestRuntime,
+        owner: &ClientRef,
+        name: &'static CStr,
+        exec: WaitOp,
+    ) -> Weak<()> {
         let item = spawn_invocation(Some(owner), move |cmd_ref, inv| exec(cmd_ref, inv, name));
-        Lane::drive(Some(owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         item
     }
 
@@ -311,25 +315,34 @@ pub mod wait_for_tests {
     }
 
     pub fn unlock_hands_the_lock_to_the_first_locker_only() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, first, second] = [(); 3].map(|_| clients::with_queue());
-        assert!(run_on(&holder, c"l", lock_fn).upgrade().is_none());
-        let first_item = run_on(&first, c"l", lock_fn);
-        let second_item = run_on(&second, c"l", lock_fn);
+        assert!(run_on(&mut runtime, &holder, c"l", lock_fn)
+            .upgrade()
+            .is_none());
+        let first_item = run_on(&mut runtime, &first, c"l", lock_fn);
+        let second_item = run_on(&mut runtime, &second, c"l", lock_fn);
         assert!(first_item.upgrade().is_some() && second_item.upgrade().is_some());
 
-        assert!(run_on(&holder, c"l", unlock_fn).upgrade().is_none());
-        Lane::drive(Some(&first));
-        Lane::drive(Some(&second));
+        assert!(run_on(&mut runtime, &holder, c"l", unlock_fn)
+            .upgrade()
+            .is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(first_item.upgrade().is_none());
         assert!(second_item.upgrade().is_some());
         assert_eq!(channel(c"l", |wc| wc.locked), Some(1));
 
-        assert!(run_on(&first, c"l", unlock_fn).upgrade().is_none());
-        Lane::drive(Some(&second));
+        assert!(run_on(&mut runtime, &first, c"l", unlock_fn)
+            .upgrade()
+            .is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(second_item.upgrade().is_none());
         assert_eq!(channel(c"l", |wc| wc.locked), Some(1));
 
-        assert!(run_on(&second, c"l", unlock_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &second, c"l", unlock_fn)
+            .upgrade()
+            .is_none());
         assert_eq!(channel(c"l", |wc| wc.locked), Some(0));
     }
 
@@ -345,17 +358,20 @@ pub mod wait_for_tests {
         let reentered = Rc::new(std::cell::OnceCell::new());
         let (owner, cell) = (owner.clone(), reentered.clone());
         let (waiter, resumed) = waiter_on_wake(move || {
-            assert!(cell.set(run_on(&owner, name, exec)).is_ok());
+            let item = spawn_invocation(Some(&owner), move |cmd_ref, inv| exec(cmd_ref, inv, name));
+            assert!(cell.set(item).is_ok());
         });
         (waiter, resumed, reentered)
     }
 
     pub fn a_waiter_woken_by_signal_can_wait_again_on_the_same_channel() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (waiter, _resumed, rewaited) = reenter_on_wake(&owner, c"rewait", wait_fn);
         with_channel_mut(c"rewait", |wc| wc.waiters.push(waiter));
 
         wait_channel_signal(c"rewait");
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let item = rewaited.get().expect("signal woke the waiter");
         assert!(item.upgrade().is_some());
         assert_eq!(
@@ -364,7 +380,7 @@ pub mod wait_for_tests {
         );
 
         wait_channel_signal(c"rewait");
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(item.upgrade().is_none());
     }
 
@@ -388,8 +404,11 @@ pub mod wait_for_tests {
     }
 
     pub fn unlock_hands_the_lock_to_a_locker_that_unlocks_on_wake() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, relay] = [(); 2].map(|_| clients::with_queue());
-        assert!(run_on(&holder, c"relay", lock_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &holder, c"relay", lock_fn)
+            .upgrade()
+            .is_none());
         let (unlocker, _unlocking, unlocked) = reenter_on_wake(&relay, c"relay", unlock_fn);
         let trace = Default::default();
         let (next, _locking) = recorded_waiters(1, &trace);
@@ -398,7 +417,9 @@ pub mod wait_for_tests {
             wc.lockers.extend(next);
         });
 
-        assert!(run_on(&holder, c"relay", unlock_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &holder, c"relay", unlock_fn)
+            .upgrade()
+            .is_none());
         let item = unlocked.get().expect("unlock handed over the lock");
         assert!(item.upgrade().is_none());
         assert_eq!(*trace.borrow(), [0]);
@@ -409,12 +430,17 @@ pub mod wait_for_tests {
     }
 
     pub fn unlock_hands_the_lock_to_a_locker_that_relocks_on_wake() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, relocker] = [(); 2].map(|_| clients::with_queue());
-        assert!(run_on(&holder, c"relock", lock_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &holder, c"relock", lock_fn)
+            .upgrade()
+            .is_none());
         let (locker, _locking, relocked) = reenter_on_wake(&relocker, c"relock", lock_fn);
         with_channel_mut(c"relock", |wc| wc.lockers.push(locker));
 
-        assert!(run_on(&holder, c"relock", unlock_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &holder, c"relock", unlock_fn)
+            .upgrade()
+            .is_none());
         let item = relocked.get().expect("unlock handed over the lock");
         assert!(item.upgrade().is_some());
         assert_eq!(
@@ -422,8 +448,10 @@ pub mod wait_for_tests {
             Some((1, 1))
         );
 
-        assert!(run_on(&holder, c"relock", unlock_fn).upgrade().is_none());
-        Lane::drive(Some(&relocker));
+        assert!(run_on(&mut runtime, &holder, c"relock", unlock_fn)
+            .upgrade()
+            .is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(item.upgrade().is_none());
         assert_eq!(
             channel(c"relock", |wc| (wc.locked, wc.lockers.len())),
@@ -432,6 +460,7 @@ pub mod wait_for_tests {
     }
 
     pub fn flush_survives_a_locker_that_relocks_on_wake() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let relocker = clients::with_queue();
         let (locker, _locking, relocked) = reenter_on_wake(&relocker, c"flushed", lock_fn);
         with_channel_mut(c"flushed", |wc| {
@@ -440,6 +469,7 @@ pub mod wait_for_tests {
         });
 
         wait_for_flush();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let item = relocked.get().expect("flush woke the locker");
         assert!(item.upgrade().is_none());
         assert_eq!(
@@ -449,36 +479,44 @@ pub mod wait_for_tests {
     }
 
     pub fn signal_skips_a_cancelled_waiter_and_stays_sticky() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let gone = clients::with_queue();
-        let gone_item = run_on(&gone, c"c", wait_fn);
+        let gone_item = run_on(&mut runtime, &gone, c"c", wait_fn);
         drop(gone);
         assert!(gone_item.upgrade().is_none());
         assert_eq!(channel(c"c", |wc| wc.waiters[0].is_cancelled()), Some(true));
 
         let other = clients::with_queue();
-        assert!(run_on(&other, c"c", signal_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &other, c"c", signal_fn)
+            .upgrade()
+            .is_none());
         assert_eq!(channel(c"c", |wc| wc.waiters.len()), Some(0));
         assert_eq!(channel(c"c", |wc| wc.woken), Some(1));
-        assert!(run_on(&other, c"c", wait_fn).upgrade().is_none());
+        assert!(run_on(&mut runtime, &other, c"c", wait_fn)
+            .upgrade()
+            .is_none());
         assert!(channel(c"c", |_| ()).is_none());
     }
 
     pub fn client_lost_resumes_only_the_lost_clients_waiters() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [lost, kept, holder] = [(); 3].map(|_| clients::with_queue());
-        let lost_waiter = run_on(&lost, c"c", wait_fn);
-        let kept_waiter = run_on(&kept, c"c", wait_fn);
-        assert!(run_on(&holder, c"l", lock_fn).upgrade().is_none());
+        let lost_waiter = run_on(&mut runtime, &lost, c"c", wait_fn);
+        let kept_waiter = run_on(&mut runtime, &kept, c"c", wait_fn);
+        assert!(run_on(&mut runtime, &holder, c"l", lock_fn)
+            .upgrade()
+            .is_none());
 
         wait_for_client_lost(&lost);
-        Lane::drive(Some(&lost));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(lost_waiter.upgrade().is_none());
         assert!(kept_waiter.upgrade().is_some());
         assert_eq!(channel(c"c", |wc| wc.waiters.len()), Some(1));
 
-        let lost_locker = run_on(&lost, c"l", lock_fn);
-        let kept_locker = run_on(&holder, c"l", lock_fn);
+        let lost_locker = run_on(&mut runtime, &lost, c"l", lock_fn);
+        let kept_locker = run_on(&mut runtime, &holder, c"l", lock_fn);
         wait_for_client_lost(&lost);
-        Lane::drive(Some(&lost));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(lost_locker.upgrade().is_none());
         assert!(kept_locker.upgrade().is_some());
         assert!(kept_waiter.upgrade().is_some());
@@ -487,11 +525,12 @@ pub mod wait_for_tests {
     }
 
     pub fn a_lost_client_waiting_in_wait_for_is_freed() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let head = run_on(&owner, c"c", wait_fn);
+        let head = run_on(&mut runtime, &owner, c"c", wait_fn);
         owner.update_flags(CLIENT_DEAD as u64, 0);
         wait_for_client_lost(&owner);
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(channel(c"c", |_| ()).is_none());
         let client = Rc::downgrade(&owner);
@@ -499,7 +538,12 @@ pub mod wait_for_tests {
         assert!(client.upgrade().is_none());
     }
 
-    fn wait_event(owner: &ClientRef, name: &'static CStr, flags: &[&CStr]) -> Weak<()> {
+    fn wait_event(
+        runtime: &mut tiri_core::reactor::TestRuntime,
+        owner: &ClientRef,
+        name: &'static CStr,
+        flags: &[&CStr],
+    ) -> Weak<()> {
         let values = [c"wait-for", c"-E"]
             .into_iter()
             .chain(flags.iter().copied())
@@ -513,7 +557,7 @@ pub mod wait_for_tests {
                 Box::pin(async move { cmd_wait_for_event(cmd_ref, inv, name, &args).await })
             },
         );
-        Lane::drive(Some(owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         item
     }
 
@@ -538,8 +582,14 @@ pub mod wait_for_tests {
     }
 
     pub fn an_accepted_event_resumes_the_event_waiter() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let head = wait_event(&owner, c"@accepted", &[c"-F", c"#{==:#{value},y}"]);
+        let head = wait_event(
+            &mut runtime,
+            &owner,
+            c"@accepted",
+            &[c"-F", c"#{==:#{value},y}"],
+        );
         let ran = append_flag(&owner);
         let [sink] = event_sinks()[..] else {
             panic!("one event waiter")
@@ -549,36 +599,43 @@ pub mod wait_for_tests {
         fire(c"@accepted", "y");
         assert!(event_sinks().is_empty());
         assert!(!tiri_core::events::events_has_sink(sink));
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
     pub fn a_rejected_event_keeps_the_event_waiter_suspended() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let head = wait_event(&owner, c"@rejected", &[c"-F", c"#{==:#{value},y}"]);
+        let head = wait_event(
+            &mut runtime,
+            &owner,
+            c"@rejected",
+            &[c"-F", c"#{==:#{value},y}"],
+        );
         let ran = append_flag(&owner);
         let [sink] = event_sinks()[..] else {
             panic!("one event waiter")
         };
 
         fire(c"@rejected", "x");
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_some());
         assert!(!ran.get());
         assert_eq!(event_sinks(), [sink]);
         assert!(tiri_core::events::events_has_sink(sink));
 
         fire(c"@rejected", "y");
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
         assert!(!tiri_core::events::events_has_sink(sink));
     }
 
     pub fn a_dropped_event_waiter_is_pruned_by_the_next_event() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let head = wait_event(&owner, c"@dropped", &[]);
+        let head = wait_event(&mut runtime, &owner, c"@dropped", &[]);
         let [sink] = event_sinks()[..] else {
             panic!("one event waiter")
         };
@@ -592,19 +649,18 @@ pub mod wait_for_tests {
     }
 
     pub fn wake_resumes_the_first_matching_event_waiter_only() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [first, second, waker] = [(); 3].map(|_| clients::with_queue());
-        let first_item = wait_event(&first, c"@wake", &[]);
-        let second_item = wait_event(&second, c"@wake", &[]);
+        let first_item = wait_event(&mut runtime, &first, c"@wake", &[]);
+        let second_item = wait_event(&mut runtime, &second, c"@wake", &[]);
         let [first_sink, second_sink] = event_sinks()[..] else {
             panic!("two event waiters")
         };
-        assert!(
-            wait_event(&waker, c"@wake", &[c"-w", c""])
-                .upgrade()
-                .is_none()
-        );
-        Lane::drive(Some(&first));
-        Lane::drive(Some(&second));
+        assert!(wait_event(&mut runtime, &waker, c"@wake", &[c"-w", c""])
+            .upgrade()
+            .is_none());
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(first_item.upgrade().is_none());
         assert!(second_item.upgrade().is_some());
         assert!(!tiri_core::events::events_has_sink(first_sink));
@@ -612,16 +668,17 @@ pub mod wait_for_tests {
     }
 
     pub fn client_lost_resumes_only_the_lost_clients_event_waiters() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [lost, kept] = [(); 2].map(|_| clients::with_queue());
-        let lost_item = wait_event(&lost, c"@lost", &[]);
-        let kept_item = wait_event(&kept, c"@lost", &[]);
+        let lost_item = wait_event(&mut runtime, &lost, c"@lost", &[]);
+        let kept_item = wait_event(&mut runtime, &kept, c"@lost", &[]);
         let [lost_sink, kept_sink] = event_sinks()[..] else {
             panic!("two event waiters")
         };
 
         wait_for_client_lost(&lost);
-        Lane::drive(Some(&lost));
-        Lane::drive(Some(&kept));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(lost_item.upgrade().is_none());
         assert!(kept_item.upgrade().is_some());
         assert!(!tiri_core::events::events_has_sink(lost_sink));
@@ -629,10 +686,11 @@ pub mod wait_for_tests {
     }
 
     pub fn flush_resumes_every_event_waiter() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [first, second] = [(); 2].map(|_| clients::with_queue());
         let items = [
-            wait_event(&first, c"@flush", &[]),
-            wait_event(&second, c"@flush", &[c"-F", c"0"]),
+            wait_event(&mut runtime, &first, c"@flush", &[]),
+            wait_event(&mut runtime, &second, c"@flush", &[c"-F", c"0"]),
         ];
         let sinks = event_sinks();
         assert_eq!(sinks.len(), 2);
@@ -642,20 +700,21 @@ pub mod wait_for_tests {
         for sink in sinks {
             assert!(!tiri_core::events::events_has_sink(sink));
         }
-        Lane::drive(Some(&first));
-        Lane::drive(Some(&second));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(items.iter().all(|item| item.upgrade().is_none()));
     }
 
     pub fn a_lost_client_waiting_for_an_event_is_freed() {
+        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let head = wait_event(&owner, c"@freed", &[]);
+        let head = wait_event(&mut runtime, &owner, c"@freed", &[]);
         let [sink] = event_sinks()[..] else {
             panic!("one event waiter")
         };
         owner.update_flags(CLIENT_DEAD as u64, 0);
         wait_for_client_lost(&owner);
-        Lane::drive(Some(&owner));
+        runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(event_sinks().is_empty());
         assert!(!tiri_core::events::events_has_sink(sink));
