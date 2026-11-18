@@ -12,6 +12,7 @@ use tiri_core::bindings::{key_bindings_dispatch, key_bindings_get, key_bindings_
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::key_string::key_string_parse_cstr;
 use tiri_core::options::options_get_number;
+use tiri_core::reactor::enqueue;
 use tiri_core::server_client::Client;
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
@@ -102,6 +103,7 @@ fn cmd_send_keys_inject_key(
     tasks: &mut Vec<Pin<Box<dyn Future<Output = ()>>>>,
     args: &args,
     key: key_code,
+    append_binding: bool,
 ) -> bool {
     let target = inv.target();
     let tc_owner = inv.target_client();
@@ -142,8 +144,19 @@ fn cmd_send_keys_inject_key(
         key_bindings_get_table(key_table(wme), 1 as ::core::ffi::c_int).expect("created key table");
     let command = key_bindings_get(&table.borrow(), key & !KEYC_MASK_FLAGS).map(|bd| bd.command());
     if let Some(command) = command {
-        let task = key_bindings_dispatch(command, tc_owner.as_ref(), inv.client_weak(), None, target);
-        tasks.push(task);
+        let tc = tc_owner.as_ref();
+        if append_binding {
+            let client = tc.map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade);
+            enqueue(tc, key_bindings_dispatch(command, tc, client, None, target));
+        } else {
+            tasks.push(key_bindings_dispatch(
+                command,
+                tc,
+                inv.client_weak(),
+                None,
+                target,
+            ));
+        }
     }
     true
 }
@@ -166,7 +179,7 @@ fn cmd_send_keys_inject_string(
         {
             return;
         }
-        cmd_send_keys_inject_key(inv, tasks, args, KEYC_LITERAL | n as key_code);
+        cmd_send_keys_inject_key(inv, tasks, args, KEYC_LITERAL | n as key_code, false);
         return;
     }
     let mut literal = args_has(args, 'l' as i32 as u_char);
@@ -174,7 +187,7 @@ fn cmd_send_keys_inject_string(
         key = key_string_parse_cstr(s).unwrap_or(KEYC_UNKNOWN);
         if key != KEYC_NONE as ::core::ffi::c_ulong as key_code
             && key != KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code
-            && cmd_send_keys_inject_key(inv, tasks, args, key)
+            && cmd_send_keys_inject_key(inv, tasks, args, key, false)
         {
             return;
         }
@@ -195,7 +208,7 @@ fn cmd_send_keys_inject_string(
                 Some(uc as key_code)
             };
             if let Some(key) = resolved {
-                cmd_send_keys_inject_key(inv, tasks, args, key);
+                cmd_send_keys_inject_key(inv, tasks, args, key, false);
             }
         }
     }
@@ -315,19 +328,20 @@ fn cmd_send_keys_exec<'a, 'ctx>(
                     c"prefix",
                 ) as key_code
             };
-            cmd_send_keys_inject_key(inv, &mut tasks, args, key);
+            cmd_send_keys_inject_key(inv, &mut tasks, args, key, false);
             return into_tail(tasks);
         }
         if args_has(args, 'R' as i32 as u_char) != 0 {
             pane.reset_input();
         }
         if count == 0 as u_int {
-            if args_has(args, 'N' as i32 as u_char) != 0 || args_has(args, 'R' as i32 as u_char) != 0
+            if args_has(args, 'N' as i32 as u_char) != 0
+                || args_has(args, 'R' as i32 as u_char) != 0
             {
                 return ExecOutcome::ok();
             }
             while np != 0 as u_int {
-                cmd_send_keys_inject_key(inv, &mut tasks, args, event.key);
+                cmd_send_keys_inject_key(inv, &mut tasks, args, event.key, true);
                 np = np.wrapping_sub(1);
             }
             return into_tail(tasks);
