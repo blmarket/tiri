@@ -377,15 +377,18 @@ fn hooks_event_cb(name: &CStr, payload: &mut event_payload) {
     }
     let suppress = RUNNING_HOOK_CONTEXT
         .with_borrow(|slot| slot.as_ref().is_some_and(|ctx| ctx.flags & NO_HOOKS != 0));
-    if !suppress {
-        for (program, context) in
-            hooks_collect_event(std::rc::Weak::new(), None, name, ep, None, 0)
-        {
-            enqueue(None, async move {
-                let _ = crate::actions::run(program, context).await;
-            });
-        }
+    if suppress {
+        return;
     }
+    let tasks = hooks_collect_event(std::rc::Weak::new(), None, name, ep, None, 0);
+    if tasks.is_empty() {
+        return;
+    }
+    enqueue(None, async move {
+        for (program, context) in tasks {
+            let _ = crate::actions::run(program, context).await;
+        }
+    });
 }
 
 pub fn hooks_add_event(name: &CStr) {
