@@ -276,7 +276,6 @@ pub fn server_start(
     server_add_accept(0 as ::core::ffi::c_int);
     let mut loop_callback = || server_loop() == 0;
     proc_loop(&server_proc(), runtime, Some(&mut loop_callback));
-    server_destroy_sessions(false);
     crate::plugin::shutdown();
     crate::window_pane::process_status::shutdown();
     crate::reactor::cancel_background_timers();
@@ -325,6 +324,7 @@ fn server_loop() -> ::core::ffi::c_int {
     if job_still_running() != 0 {
         return 0 as ::core::ffi::c_int;
     }
+    server_destroy_sessions(false);
     1 as ::core::ffi::c_int
 }
 fn server_send_exit() {
