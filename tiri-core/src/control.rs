@@ -629,9 +629,13 @@ fn control_read_callback(owner: &ClientRef) {
             log_bytes(&line)
         ));
         if line[0] == 0 {
-            c.as_ref()
-                .expect("live client")
-                .update_flags(CLIENT_EXIT as uint64_t, 0);
+            let _ = stream.with_stream(|stream| bufferevent_disable(stream, EV_READ as i16));
+            let client = Rc::downgrade(owner);
+            enqueue(Some(owner), async move {
+                if let Some(client) = client.upgrade() {
+                    client.update_flags(CLIENT_EXIT as uint64_t, 0);
+                }
+            });
             break;
         } else {
             let source = CStr::from_bytes_until_nul(&line).expect("control line is terminated");
