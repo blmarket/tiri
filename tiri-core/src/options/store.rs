@@ -17,7 +17,6 @@ use crate::format::bytes::format_message_with;
 use crate::format::bytes::write_cstr;
 use crate::key_string::key_string_format;
 use crate::log::fatalx;
-use crate::server::current_time;
 
 use crate::style::colour::{colour_format, colour_parse_cstr};
 
@@ -232,7 +231,7 @@ pub fn options_get_monitor_data(o: &options_entry) -> Option<&crate::monitor::Mo
 }
 pub fn options_hook_fired(o: &mut options_entry) {
     o.fire_count = o.fire_count.wrapping_add(1);
-    o.fire_time = current_time();
+    o.fire_time = crate::shared::time::unix_seconds(std::time::SystemTime::now());
 }
 pub fn options_get_fire_count(o: &options_entry) -> u_int {
     o.fire_count
