@@ -176,9 +176,9 @@ fn dropping_the_item_during_the_delay_cancels_the_timer() {
 }
 
 #[test]
-fn job_completion_schedules_the_callback_body() {
+fn job_completion_reports_before_the_queue_resumes() {
     tiri::initialize();
-    tiri_cmds::test_cases::run_shell_tests::job_completion_schedules_the_callback_body();
+    tiri_cmds::test_cases::run_shell_tests::job_completion_reports_before_the_queue_resumes();
 }
 
 #[test]

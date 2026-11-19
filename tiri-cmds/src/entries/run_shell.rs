@@ -79,16 +79,16 @@ fn cmd_run_shell_args_parse(args: &args, _idx: u_int) -> Result<args_parse_type,
     Ok(ARGS_PARSE_STRING)
 }
 
-fn cmd_run_shell_print(cdata: &cmd_run_shell_data, inv: Option<&Invocation<'_>>, msg: &CStr) {
+fn cmd_run_shell_print(cdata: &cmd_run_shell_data, msg: &CStr) {
     let mut pane = if cdata.wp_id != -1 {
         std::rc::Rc::<std::cell::RefCell<window_pane>>::find_by_id(cdata.wp_id as u32)
     } else {
         None
     };
     if pane.is_none() {
-        if let Some(inv) = inv {
+        if cdata.flags & JOB_NOWAIT == 0 {
             let mut evb = SegmentedBuf::from(msg.to_bytes().to_vec());
-            inv.print_data(&mut evb);
+            ClientRef::print_to(cdata.client.as_ref(), true, &mut evb);
             return;
         }
         pane = cdata
@@ -232,7 +232,7 @@ fn cmd_run_shell_exec<'a, 'ctx>(
                     job.try_borrow_mut()
                         .expect("newly registered job")
                         .completecb = Some(Box::new(move |completion| {
-                        cmd_run_shell_callback(completion, &cdata, None)
+                        cmd_run_shell_callback(completion, &cdata)
                     }));
                 }
             })
@@ -276,30 +276,32 @@ async fn cmd_run_shell_wait<'a, 'ctx>(
             ExecOutcome::commands(commands)
         }
         RunShellTimer::Job(job) => {
-            let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
+            let (callback, completed) = cmd_run_shell_completion(cdata);
             job.try_borrow_mut()
                 .expect("newly registered job")
-                .completecb = Some(Box::new(move |completion| {
-                let _ = done.send(completion);
-            }));
+                .completecb = Some(Box::new(callback));
             drop(job);
-            cmd_run_shell_complete(inv, completed, cdata).await
+            completed.await
         }
     }
 }
 
-async fn cmd_run_shell_complete<'a, 'ctx>(
-    inv: &'a mut Invocation<'ctx>,
-    completed: tiri_core::tiri_rt::oneshot::Receiver<JobCompletion>,
+fn cmd_run_shell_completion(
     cdata: Box<cmd_run_shell_data>,
-) -> ExecOutcome {
-    let Some(completion) = completed.await else {
-        drop(cdata);
-        return std::future::pending().await;
+) -> (impl FnOnce(JobCompletion), impl Future<Output = ExecOutcome>) {
+    let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
+    let callback = move |completion| {
+        if !done.is_closed() {
+            cmd_run_shell_callback(completion, &cdata);
+            let _ = done.send(());
+        }
     };
-    cmd_run_shell_callback(completion, &cdata, Some(inv));
-    drop(cdata);
-    ExecOutcome::ok()
+    (callback, async move {
+        if completed.await.is_none() {
+            return std::future::pending().await;
+        }
+        ExecOutcome::ok()
+    })
 }
 
 fn cmd_run_shell_timer(
@@ -385,11 +387,7 @@ fn cmd_run_shell_timer(
     RunShellTimer::None
 }
 
-fn cmd_run_shell_callback(
-    completion: JobCompletion,
-    cdata: &cmd_run_shell_data,
-    inv: Option<&Invocation<'_>>,
-) {
+fn cmd_run_shell_callback(completion: JobCompletion, cdata: &cmd_run_shell_data) {
     let mut event = SegmentedBuf::from(completion.output);
     let cmd = cdata
         .cmd
@@ -402,7 +400,6 @@ fn cmd_run_shell_callback(
         line.push(0);
         cmd_run_shell_print(
             cdata,
-            inv,
             CStr::from_bytes_until_nul(&line).expect("read line is NUL terminated"),
         );
     }
@@ -411,7 +408,6 @@ fn cmd_run_shell_callback(
         partial_line.push(0);
         cmd_run_shell_print(
             cdata,
-            inv,
             CStr::from_bytes_until_nul(&partial_line).expect("partial line is NUL terminated"),
         );
     }
@@ -430,10 +426,10 @@ fn cmd_run_shell_callback(
         retcode += 128 as ::core::ffi::c_int;
     }
     if let Some(msg) = msg.as_ref() {
-        cmd_run_shell_print(cdata, inv, msg);
+        cmd_run_shell_print(cdata, msg);
     }
-    if let Some(inv) = inv {
-        if let Some(client) = inv.client() {
+    if cdata.flags & JOB_NOWAIT == 0 {
+        if let Some(client) = cdata.client.as_ref() {
             if client.attached_session().upgrade().is_none() {
                 client.set_return_value(retcode);
             }
@@ -457,7 +453,7 @@ impl Drop for cmd_run_shell_data {
 pub mod run_shell_tests {
     use super::{
         CStr, ClientRef, Duration, ExitStatusExt, Future, Invocation, JobCompletion, Pin, Rc, Weak,
-        cmd, cmd_run_shell_complete, cmd_run_shell_data, cmd_run_shell_wait,
+        cmd, cmd_run_shell_completion, cmd_run_shell_data, cmd_run_shell_wait,
     };
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
@@ -498,14 +494,14 @@ pub mod run_shell_tests {
         runtime: &mut tiri_core::reactor::TestRuntime,
         owner: &ClientRef,
         cdata: Box<cmd_run_shell_data>,
-    ) -> (Weak<()>, tiri_core::tiri_rt::oneshot::Sender<JobCompletion>) {
-        let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
+    ) -> (Weak<()>, impl FnOnce(JobCompletion)) {
+        let (done, completed) = cmd_run_shell_completion(cdata);
         let item = spawn_invocation(
             Some(owner),
             move |cmd_ref: &cmd, inv: &mut Invocation<'_>| -> Pin<Box<dyn Future<Output = ExecOutcome> + '_>> {
                 Box::pin(async move {
                     inv.suspend(cmd_ref);
-                    cmd_run_shell_complete(inv, completed, cdata).await
+                    completed.await
                 })
             },
         );
@@ -592,7 +588,7 @@ pub mod run_shell_tests {
         drop(runtime);
     }
 
-    pub fn job_completion_schedules_the_callback_body() {
+    pub fn job_completion_reports_before_the_queue_resumes() {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         owner.set_return_value(7);
@@ -603,8 +599,8 @@ pub mod run_shell_tests {
         );
         let ran = append_flag(Some(&owner));
         assert!(head.upgrade().is_some());
-        assert!(done.send(exited(0)).is_ok());
-        assert_eq!(return_value(&owner), 7);
+        done(exited(0));
+        assert_eq!(return_value(&owner), 0);
         assert!(head.upgrade().is_some() && !ran.get());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(return_value(&owner), 0);
@@ -624,7 +620,7 @@ pub mod run_shell_tests {
         let client = Rc::downgrade(&owner);
         drop(owner);
         assert!(client.upgrade().is_some());
-        assert!(done.send(exited(0)).is_ok());
+        done(exited(0));
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
