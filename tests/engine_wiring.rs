@@ -218,9 +218,9 @@ fn a_background_confirmation_is_appended_to_the_answering_client() {
 }
 
 #[test]
-fn a_reported_file_is_stored_when_polled() {
+fn a_reported_file_is_stored_before_the_command_resumes() {
     tiri::initialize();
-    tiri_cmds::test_cases::load_buffer_tests::a_reported_file_is_stored_when_polled();
+    tiri_cmds::test_cases::load_buffer_tests::a_reported_file_is_stored_before_the_command_resumes();
 }
 
 #[test]

@@ -91,7 +91,7 @@ pub fn a_dead_file_client_leaves_its_command_blocked() {
             {
                 let mut cf = file.borrow_mut();
                 cf.c = Some(file_client);
-                cf.wait = Some(waiter);
+                cf.wait = Some(super::FileCompletion::Wait(waiter));
                 cf.completed = true;
             }
             let wait = file_wait(file, done);

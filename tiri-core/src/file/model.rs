@@ -28,7 +28,7 @@ pub struct client_file {
     /// Which existing holder owns the stream; c retains Client registrations.
     pub(super) registration: FileRegistration,
     /// The waiting command's end of a `FileWait`, sent the terminal event.
-    pub(super) wait: Option<tiri_rt::oneshot::Sender<super::FileOutcome>>,
+    pub(super) wait: Option<super::FileCompletion>,
     pub(super) completed: bool,
     pub(super) done_task: Option<tiri_rt::Task>,
     pub(super) push_task: Option<tiri_rt::Task>,

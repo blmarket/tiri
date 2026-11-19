@@ -7,7 +7,7 @@ use std::ffi::{CStr, CString};
 use std::future::Future;
 use std::pin::Pin;
 use tiri_core::arguments::{args_get, args_has, args_parse, args_string};
-use tiri_core::file::{FileOutcome, file_read_wait};
+use tiri_core::file::{FileOutcome, file_read_with_completion};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::paste::paste_set_owned;
 use tiri_core::server_client::Client as _;
@@ -49,10 +49,9 @@ pub static cmd_load_buffer_entry: cmd_entry = {
 };
 
 fn cmd_load_buffer_done(
-    inv: &Invocation<'_>,
     cdata: cmd_load_buffer_data,
     mut outcome: FileOutcome,
-) {
+) -> Result<(), CString> {
     let tc = cdata.client.as_ref();
     let path = outcome.path.as_deref();
     let error = outcome.error;
@@ -60,41 +59,39 @@ fn cmd_load_buffer_done(
     let bdata: &[u8] = buffer.make_contiguous();
     let mut cause: Option<CString> = None;
     if error != 0 as ::core::ffi::c_int {
-        inv.error(|out| {
-            write!(
-                out,
-                "{}",
-                ErrorText(&std::io::Error::from_raw_os_error(error))
-            )?;
-            out.write_all(b": ")?;
-            write_cstr(out, path)
-        });
+        let mut message = ErrorText(&std::io::Error::from_raw_os_error(error))
+            .to_string()
+            .into_bytes();
+        message.extend_from_slice(b": ");
+        message.extend_from_slice(path.unwrap_or(c"(null)").to_bytes());
+        return Err(CString::new(message).expect("file error message"));
     } else if !bdata.is_empty() {
         let owned: Box<[u8]> = bdata.into();
         if paste_set_owned(owned, cdata.name.as_deref(), Some(&mut cause))
             != 0 as ::core::ffi::c_int
         {
-            inv.error(|out| write_cstr(out, (cause.as_ref().unwrap()).as_c_str()));
+            return Err(cause.expect("paste error"));
         } else if tc.is_some_and(|client| {
             client.attached_session().upgrade().is_some() && !client.is_dead()
         }) {
             tty_set_selection(tc.expect("selection client"), c"", bdata);
         }
     }
+    Ok(())
 }
 
 async fn cmd_load_buffer_wait<'a, 'ctx>(
     self_0: &'a cmd,
     inv: &'a mut Invocation<'ctx>,
-    done: impl Future<Output = Option<FileOutcome>>,
-    cdata: cmd_load_buffer_data,
+    done: impl Future<Output = Option<Result<(), CString>>>,
 ) -> ExecOutcome {
     inv.suspend(self_0);
     let Some(outcome) = done.await else {
-        drop(cdata);
         return std::future::pending().await;
     };
-    cmd_load_buffer_done(inv, cdata, outcome);
+    if let Err(error) = outcome {
+        inv.error(|out| write_cstr(out, error.as_c_str()));
+    }
     ExecOutcome::ok()
 }
 
@@ -114,24 +111,26 @@ fn cmd_load_buffer_exec<'a, 'ctx>(
             cdata.client = tc_owner.clone();
         }
         let path = inv.format_single(args_string(args, 0 as u_int).unwrap_or(c""));
-        let wait = file_read_wait(queue_client.as_ref(), &path, |_| None);
+        let wait = file_read_with_completion(queue_client.as_ref(), &path, move |outcome| {
+            cmd_load_buffer_done(cdata, outcome)
+        });
         drop(tc_owner);
         drop(queue_client);
-        cmd_load_buffer_wait(self_0, inv, wait, cdata).await
+        cmd_load_buffer_wait(self_0, inv, wait).await
     })
 }
 
 #[cfg(feature = "test-support")]
 pub mod load_buffer_tests {
     use super::{
-        CStr, CString, ClientRef, FileOutcome, cmd_load_buffer_data, cmd_load_buffer_wait,
-        file_read_wait,
+        CStr, CString, ClientRef, FileOutcome, cmd_load_buffer_data, cmd_load_buffer_done,
+        cmd_load_buffer_wait, file_read_with_completion,
     };
     use crate::cmd::run::test_harness::spawn_invocation;
     use std::rc::{Rc, Weak};
     use std::time::Duration;
     use tiri_core::paste::{paste_buffer_data, paste_get_name};
-    use tiri_core::server_client::queue_test_clients as clients;
+    use tiri_core::server_client::{Client as _, queue_test_clients as clients};
     use tiri_core::tiri_buffer::SegmentedBuf;
 
     fn buffer(name: &CStr) -> Option<Vec<u8>> {
@@ -143,17 +142,16 @@ pub mod load_buffer_tests {
     fn append_load(
         runtime: &mut tiri_core::reactor::TestRuntime,
         owner: &ClientRef,
-        done: impl std::future::Future<Output = Option<FileOutcome>> + 'static,
-        cdata: cmd_load_buffer_data,
+        done: impl std::future::Future<Output = Option<Result<(), CString>>> + 'static,
     ) -> Weak<()> {
         let head = spawn_invocation(Some(owner), move |cmd_ref, inv| {
-            Box::pin(cmd_load_buffer_wait(cmd_ref, inv, done, cdata))
+            Box::pin(cmd_load_buffer_wait(cmd_ref, inv, done))
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head
     }
 
-    pub fn a_reported_file_is_stored_when_polled() {
+    pub fn a_reported_file_is_stored_before_the_command_resumes() {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
@@ -161,15 +159,16 @@ pub mod load_buffer_tests {
             client: None,
             name: Some(c"loaded".to_owned()),
         };
-        let head = append_load(&mut runtime, &owner, rx, cdata);
+        let head = append_load(&mut runtime, &owner, rx);
         assert!(buffer(c"loaded").is_none());
         let outcome = FileOutcome {
             path: Some(c"input".to_owned()),
             error: 0,
             buffer: SegmentedBuf::from(b"hello".to_vec()),
         };
-        assert!(tx.send(outcome).is_ok());
-        assert!(buffer(c"loaded").is_none());
+        assert!(tx.send(cmd_load_buffer_done(cdata, outcome)).is_ok());
+        assert_eq!(buffer(c"loaded").as_deref(), Some(&b"hello"[..]));
+        assert!(head.upgrade().is_some());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(buffer(c"loaded").as_deref(), Some(&b"hello"[..]));
         assert!(head.upgrade().is_none());
@@ -186,9 +185,11 @@ pub mod load_buffer_tests {
                 client: None,
                 name: Some(c"local".to_owned()),
             };
-            let wait = file_read_wait(None, &path, |_| None);
+            let wait = file_read_with_completion(None, &path, move |outcome| {
+                cmd_load_buffer_done(cdata, outcome)
+            });
             assert!(buffer(c"local").is_none(), "not before polling");
-            let head = append_load(&mut runtime, &owner, wait, cdata);
+            let head = append_load(&mut runtime, &owner, wait);
             runtime.poll(Some(Duration::ZERO)).unwrap();
             assert_eq!(buffer(c"local").as_deref(), Some(&b"local"[..]));
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
@@ -201,13 +202,16 @@ pub mod load_buffer_tests {
     pub fn a_dead_file_client_releases_the_target_client_and_parks() {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
-        let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
+        let client = clients::with_queue();
+        client.update_flags(tiri_core::shared::client::CLIENT_DEAD as u64, 0);
         let cdata = cmd_load_buffer_data {
             client: Some(owner.clone()),
             name: Some(c"lost".to_owned()),
         };
-        let head = append_load(&mut runtime, &owner, rx, cdata);
-        drop(tx);
+        let wait = file_read_with_completion(Some(&client), c"-", move |outcome| {
+            cmd_load_buffer_done(cdata, outcome)
+        });
+        let head = append_load(&mut runtime, &owner, wait);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert_eq!(Rc::strong_count(&owner), 1, "the data is released");
         assert!(head.upgrade().is_some(), "the command stays blocked");

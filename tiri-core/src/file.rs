@@ -124,29 +124,34 @@ pub struct FileOutcome {
     pub buffer: tiri_buffer::SegmentedBuf,
 }
 
+enum FileCompletion {
+    Wait(tiri_rt::oneshot::Sender<FileOutcome>),
+    Callback(Box<dyn FnOnce(FileOutcome)>),
+}
+
 /// A command's wait for a transfer's terminal event. It resolves to `None` when
 /// the file's client is dead by then, as tmux never reports to a dead client.
 /// Dropping it cancels the wait; the transfer still runs to its terminal
 /// completion unobserved.
-pub struct FileWait {
-    done: tiri_rt::oneshot::Receiver<FileOutcome>,
+pub struct FileWait<T = FileOutcome> {
+    done: tiri_rt::oneshot::Receiver<T>,
     file: Weak<RefCell<client_file>>,
     /// A local transfer's deferred completion, which retains the file.
     local: Option<tiri_rt::Task>,
 }
 
-impl std::future::Future for FileWait {
-    type Output = Option<FileOutcome>;
+impl<T> std::future::Future for FileWait<T> {
+    type Output = Option<T>;
 
     fn poll(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<FileOutcome>> {
+    ) -> std::task::Poll<Option<T>> {
         std::pin::Pin::new(&mut self.done).poll(cx)
     }
 }
 
-impl Drop for FileWait {
+impl<T> Drop for FileWait<T> {
     fn drop(&mut self) {
         if let Some(file) = self.file.upgrade() {
             let (waiter, listener) = {
@@ -161,10 +166,10 @@ impl Drop for FileWait {
 }
 
 /// Wait for `file`, whose transfer has started with `done` as its waiter.
-fn file_wait(
+fn file_wait<T>(
     file: Rc<RefCell<client_file>>,
-    done: tiri_rt::oneshot::Receiver<FileOutcome>,
-) -> FileWait {
+    done: tiri_rt::oneshot::Receiver<T>,
+) -> FileWait<T> {
     let observer = Rc::downgrade(&file);
     let unlinked = matches!(file.borrow().registration, FileRegistration::Unlinked);
     let local = unlinked.then(|| {
@@ -281,7 +286,12 @@ fn file_fire_done_cb(owner: &Rc<RefCell<client_file>>) {
                 buffer: std::mem::take(&mut file.buffer),
             }
         };
-        let _ = waiter.send(outcome);
+        match waiter {
+            FileCompletion::Wait(sender) => {
+                let _ = sender.send(outcome);
+            }
+            FileCompletion::Callback(complete) => complete(outcome),
+        }
     }
 }
 fn file_fire_done(owner: &Rc<RefCell<client_file>>) {
@@ -298,6 +308,10 @@ fn file_fire_done(owner: &Rc<RefCell<client_file>>) {
         wake.wake();
     }
     if matches!(owner.borrow().registration, FileRegistration::Unlinked) {
+        return;
+    }
+    if matches!(owner.borrow().wait, Some(FileCompletion::Callback(_))) {
+        file_fire_done_cb(owner);
         return;
     }
     let file = Rc::downgrade(owner);
@@ -483,7 +497,7 @@ fn file_write_impl(
     let transfer_owner = file_create_with_client(client_owner, stream as ::core::ffi::c_int, None);
     let mut guard = transfer_owner.borrow_mut();
     let cf = &mut *guard;
-    cf.wait = Some(waiter);
+    cf.wait = Some(FileCompletion::Wait(waiter));
     if path == c"-" {
         file_set_path(cf, CString::new("-").unwrap());
         fd = STDOUT_FILENO;
@@ -570,9 +584,22 @@ pub fn file_read_wait(
 ) -> FileWait {
     let (waiter, done) = tiri_rt::oneshot::channel();
     let file = file_read_impl(client_owner, path, |file| {
-        file.borrow_mut().wait = Some(waiter);
+        file.borrow_mut().wait = Some(FileCompletion::Wait(waiter));
         progress(Rc::downgrade(file))
     });
+    file_wait(file, done)
+}
+
+pub fn file_read_with_completion<T: 'static>(
+    client_owner: Option<&ClientRef>,
+    path: &CStr,
+    complete: impl FnOnce(FileOutcome) -> T + 'static,
+) -> FileWait<T> {
+    let (waiter, done) = tiri_rt::oneshot::channel();
+    let file = file_read_impl(client_owner, path, |_| None);
+    file.borrow_mut().wait = Some(FileCompletion::Callback(Box::new(move |outcome| {
+        let _ = waiter.send(complete(outcome));
+    })));
     file_wait(file, done)
 }
 
