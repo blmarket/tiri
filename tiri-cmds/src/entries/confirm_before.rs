@@ -22,11 +22,6 @@ use tiri_core::shared::status::status_prompt_input_cb;
 use tiri_core::status::status_prompt_set;
 use tiri_core::tiri_rt::oneshot;
 
-struct cmd_confirm_before_data {
-    confirm_key: u_char,
-    default_yes: ::core::ffi::c_int,
-}
-
 pub static cmd_confirm_before_entry: cmd_entry = {
     cmd_entry {
         name: c"confirm-before",
@@ -72,20 +67,15 @@ fn cmd_confirm_before_exec<'a, 'ctx>(
         let Some(cmdlist) = args_make_commands_now(self_0, inv, 0, 1) else {
             return ExecOutcome::err();
         };
-        let mut cdata = cmd_confirm_before_data {
-            confirm_key: 0,
-            default_yes: args_has(args, 'y' as i32 as u_char),
-        };
-        if let Some(confirm_key) = args_get(args, 'c' as i32 as u_char) {
-            if let &[key @ 32..=126] = confirm_key.to_bytes() {
-                cdata.confirm_key = key;
-            } else {
+        let default_yes = args_has(args, b'y') != 0;
+        let confirm_key = match args_get(args, b'c').map(|key| key.to_bytes()) {
+            None => b'y',
+            Some(&[key @ 32..=126]) => key,
+            Some(_) => {
                 inv.error(|out| out.write_all(b"invalid confirm key"));
                 return ExecOutcome::err();
             }
-        } else {
-            cdata.confirm_key = 'y' as i32 as u_char;
-        }
+        };
         let new_prompt = if let Some(prompt) = args_get(args, 'p' as i32 as u_char) {
             let mut bytes = prompt.to_bytes().to_vec();
             bytes.push(b' ');
@@ -98,14 +88,14 @@ fn cmd_confirm_before_exec<'a, 'ctx>(
             let mut bytes = b"Confirm '".to_vec();
             bytes.extend_from_slice(cmd.to_bytes());
             bytes.extend_from_slice(b"'? (");
-            bytes.push(cdata.confirm_key);
+            bytes.push(confirm_key);
             bytes.extend_from_slice(b"/n) ");
             CString::new(bytes).expect("C string command and validated key contain no interior NUL")
         };
         let target = inv.target().clone();
         if wait != 0 {
             let (answer, answered) = oneshot::channel();
-            let inputcb = cdata.waiting_callback(inv.owning_client(), answer);
+            let inputcb = waiting_callback(confirm_key, default_yes, inv.owning_client(), answer);
             status_prompt_set(
                 &tc.expect("live client"),
                 Some(&target),
@@ -120,7 +110,7 @@ fn cmd_confirm_before_exec<'a, 'ctx>(
             drop(new_prompt);
             cmd_confirm_before_wait(self_0, inv, answered, cmdlist).await
         } else {
-            let inputcb = cdata.background_callback(cmdlist);
+            let inputcb = background_callback(confirm_key, default_yes, cmdlist);
             status_prompt_set(
                 &tc.expect("live client"),
                 Some(&target),
@@ -155,59 +145,61 @@ async fn cmd_confirm_before_wait<'a, 'ctx>(
     }
 }
 
-impl cmd_confirm_before_data {
-    fn waiting_callback(
-        self,
-        waiter: ClientWeak,
-        answer: oneshot::Sender<bool>,
-    ) -> status_prompt_input_cb {
-        self.into_callback(move |_, confirmed| {
-            if let Some(client) = waiter
-                .upgrade()
-                .filter(|client| !client.is_dead() && client.attached_session().upgrade().is_none())
-            {
-                client.set_return_value(if confirmed { 0 } else { 1 });
-            }
-            let _ = answer.send(confirmed);
-        })
-    }
+fn waiting_callback(
+    confirm_key: u8,
+    default_yes: bool,
+    waiter: ClientWeak,
+    answer: oneshot::Sender<bool>,
+) -> status_prompt_input_cb {
+    confirmation_callback(confirm_key, default_yes, move |_, confirmed| {
+        if let Some(client) = waiter
+            .upgrade()
+            .filter(|client| !client.is_dead() && client.attached_session().upgrade().is_none())
+        {
+            client.set_return_value(if confirmed { 0 } else { 1 });
+        }
+        let _ = answer.send(confirmed);
+    })
+}
 
-    fn background_callback(self, cmdlist: Rc<cmd_list>) -> status_prompt_input_cb {
-        self.into_callback(move |client, confirmed| {
-            if confirmed {
-                let ctx = Context::new(Rc::downgrade(client), None, None, 0);
-                crate::cmd::run::spawn(Some(client), cmdlist, ctx);
-            }
-        })
-    }
+fn background_callback(
+    confirm_key: u8,
+    default_yes: bool,
+    cmdlist: Rc<cmd_list>,
+) -> status_prompt_input_cb {
+    confirmation_callback(confirm_key, default_yes, move |client, confirmed| {
+        if confirmed {
+            let ctx = Context::new(Rc::downgrade(client), None, None, 0);
+            crate::cmd::run::spawn(Some(client), cmdlist, ctx);
+        }
+    })
+}
 
-    fn into_callback(
-        self,
-        reply: impl FnOnce(&ClientRef, bool) + 'static,
-    ) -> status_prompt_input_cb {
-        let mut reply = Some(reply);
-        Some(Box::new(move |client, text, _key| {
-            let client = client.expect("live client");
-            if let Some(reply) = reply.take() {
-                let confirmed = !client.is_dead()
-                    && text.is_some_and(|text| match text.to_bytes() {
-                        &[key] => {
-                            key == self.confirm_key || (key == b'\r' && self.default_yes != 0)
-                        }
-                        _ => false,
-                    });
-                reply(client, confirmed);
-            }
-            PROMPT_CLOSE
-        }))
-    }
+fn confirmation_callback(
+    confirm_key: u8,
+    default_yes: bool,
+    reply: impl FnOnce(&ClientRef, bool) + 'static,
+) -> status_prompt_input_cb {
+    let mut reply = Some(reply);
+    Some(Box::new(move |client, text, _key| {
+        let client = client.expect("live client");
+        if let Some(reply) = reply.take() {
+            let confirmed = !client.is_dead()
+                && text.is_some_and(|text| match text.to_bytes() {
+                    &[key] => key == confirm_key || (key == b'\r' && default_yes),
+                    _ => false,
+                });
+            reply(client, confirmed);
+        }
+        PROMPT_CLOSE
+    }))
 }
 
 #[cfg(feature = "test-support")]
 pub mod confirm_before_tests {
     use super::{
-        ClientRef, PROMPT_CLOSE, Rc, cmd_confirm_before_data, cmd_confirm_before_wait, cmd_list,
-        oneshot, status_prompt_input_cb,
+        ClientRef, PROMPT_CLOSE, Rc, background_callback, cmd_confirm_before_wait, cmd_list,
+        oneshot, status_prompt_input_cb, waiting_callback,
     };
     use crate::cmd::cmd_list_new;
     use crate::cmd::invocation::ExecOutcome;
@@ -232,11 +224,7 @@ pub mod confirm_before_tests {
             Box::pin(cmd_confirm_before_wait(cmd_ref, inv, answered, cmdlist))
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        let callback = cmd_confirm_before_data {
-            confirm_key: b'y',
-            default_yes: default_yes.into(),
-        }
-        .waiting_callback(Rc::downgrade(owner), answer);
+        let callback = waiting_callback(b'y', default_yes, Rc::downgrade(owner), answer);
         (item, callback, list)
     }
 
@@ -324,12 +312,8 @@ pub mod confirm_before_tests {
             answering.enqueue(std::future::pending());
             let commands = Rc::new(cmd_list_new());
             let list = Rc::downgrade(&commands);
-            let mut callback = cmd_confirm_before_data {
-                confirm_key: b'y',
-                default_yes: 0,
-            }
-            .background_callback(commands)
-            .expect("confirmation callback");
+            let mut callback =
+                background_callback(b'y', false, commands).expect("confirmation callback");
             callback(Some(&answering), Some(answer), PROMPT_KEY_NOT_HANDLED);
             assert_eq!(list.upgrade().is_some(), answer == c"y");
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
