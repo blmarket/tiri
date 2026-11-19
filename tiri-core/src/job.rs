@@ -22,7 +22,7 @@ use crate::shared::job::{
     job, job_complete_cb, job_free_cb, job_state, job_update_cb, jobs, JobCompletion,
 };
 use crate::shared::job::{JOB_DEFAULTSHELL, JOB_KEEPWRITE, JOB_NOWAIT, JOB_PTY, JOB_SHOWSTDERR};
-use crate::shared::posix_io::{_PATH_BSHELL, _PATH_DEVNULL, STDERR_FILENO};
+use crate::shared::posix_io::{_PATH_BSHELL, _PATH_DEVNULL, STDERR_FILENO, WNOHANG};
 use crate::shared::posix_terminal::winsize;
 use crate::shared::session::SessionRef;
 use crate::shared::signal::{SIGCONT, SIGTERM, SIGTTIN, SIGTTOU};
@@ -399,23 +399,25 @@ fn job_finish(handle: &Weak<job>) {
 }
 
 fn job_error_callback(handle: &Weak<job>) {
-    let complete = {
-        let Some(mut job) = job_borrow_live(handle) else {
-            return;
-        };
-        job_log("error", &job);
-        if job.state == JOB_DEAD {
-            true
-        } else {
-            job.event.with_stream(|stream| {
-                bufferevent_disable(stream, EV_READ as _);
-            });
-            job.state = JOB_CLOSED;
-            false
-        }
+    let Some(mut job) = job_borrow_live(handle) else {
+        return;
     };
-    if complete {
+    job_log("error", &job);
+    if job.state == JOB_DEAD {
+        drop(job);
         job_finish(handle);
+        return;
+    }
+    job.event.with_stream(|stream| {
+        bufferevent_disable(stream, EV_READ as _);
+    });
+    job.state = JOB_CLOSED;
+    let pid = job.pid;
+    drop(job);
+    if pid > 0 {
+        if let Ok(Some((pid, status))) = tiri_sys::wait_child(pid, WNOHANG) {
+            job_check_died(pid, status);
+        }
     }
 }
 
