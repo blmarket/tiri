@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use tiri_core::arguments::{args_count, args_has, args_parse, args_string};
 use tiri_core::cfg::{cfg_add_cause, cfg_finished, cfg_print_causes};
-use tiri_core::file::{FileOutcome, FileWait, file_read_wait};
+use tiri_core::file::file_read_wait;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
 use tiri_core::log::{log_cstr, log_debug};
@@ -24,13 +24,9 @@ use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::errno::ErrorText;
 use tiri_core::shared::target::Target as cmd_find_state;
 
-pub struct cmd_source_file_data {
-    pub client: Option<ClientRef>,
-    depth_active: bool,
-    pub flags: ::core::ffi::c_int,
-    pub failed: bool,
-    pub current: u_int,
-    pub files: Vec<CString>,
+struct SourceDepth {
+    client: Option<ClientRef>,
+    active: bool,
 }
 
 thread_local! {
@@ -63,13 +59,9 @@ pub static cmd_source_file_entry: cmd_entry = {
     }
 };
 
-impl cmd_source_file_data {
-    fn client_handle(&self) -> Option<&ClientRef> {
-        self.client.as_ref()
-    }
-
+impl SourceDepth {
     fn decrement_depth(&mut self) {
-        if !std::mem::replace(&mut self.depth_active, false) {
+        if !std::mem::replace(&mut self.active, false) {
             return;
         }
         let depth = if let Some(client) = &self.client {
@@ -86,34 +78,30 @@ impl cmd_source_file_data {
     }
 }
 
-impl Drop for cmd_source_file_data {
+impl Drop for SourceDepth {
     fn drop(&mut self) {
         self.decrement_depth();
-        drop(std::mem::take(&mut self.files));
-        if let Some(client) = self.client.take() {
-            drop(client);
-        }
     }
-}
-
-fn cmd_source_file_read(cdata: &cmd_source_file_data) -> FileWait {
-    let path = &cdata.files[cdata.current as usize];
-    file_read_wait(cdata.client.as_ref(), path, |_| None)
 }
 
 async fn cmd_source_file_chain<'a, 'ctx>(
     self_0: &'a cmd,
     inv: &'a mut Invocation<'ctx>,
-    first: impl Future<Output = Option<FileOutcome>>,
-    mut cdata: Box<cmd_source_file_data>,
+    mut files: std::vec::IntoIter<CString>,
+    mut depth: SourceDepth,
+    flags: i32,
+    mut failed: bool,
 ) -> ExecOutcome {
+    let first = files.next().expect("source-file has a path");
+    let first = file_read_wait(depth.client.as_ref(), &first, |_| None);
     inv.suspend(self_0);
     let mut loaded: Vec<(Rc<cmd_list>, Option<cmd_find_state>, CString)> = Vec::new();
     let mut outcome = first.await;
     loop {
         let Some(mut read) = outcome else {
+            drop(files);
             drop(loaded);
-            drop(cdata);
+            drop(depth);
             return std::future::pending().await;
         };
         let path = read.path.as_deref();
@@ -133,11 +121,11 @@ async fn cmd_source_file_chain<'a, 'ctx>(
         } else if !bdata.is_empty() {
             let file_path = path.expect("file read sets the path");
             let mut pi = cmd_parse_input {
-                flags: cdata.flags,
+                flags,
                 file: Some(file_path.to_owned()),
                 line: 1 as u_int,
                 format: Some(inv.format()),
-                c: cdata
+                c: depth
                     .client
                     .as_ref()
                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
@@ -146,39 +134,36 @@ async fn cmd_source_file_chain<'a, 'ctx>(
             log_debug(format_args!("loading {}", log_cstr(file_path)));
             match cmd_parse_from_buffer(bdata, Some(&mut pi)) {
                 Ok(commands) => {
-                    if cdata.flags & CMD_PARSE_PARSEONLY == 0 {
+                    if flags & CMD_PARSE_PARSEONLY == 0 {
                         let current_file = pi.file.unwrap_or_else(|| c"(null)".to_owned());
                         loaded.push((commands, Some(target_state), current_file));
                     }
                 }
                 Err(error) => {
                     cfg_add_cause(|out| write_cstr(out, error.as_c_str()));
-                    cdata.failed = true;
+                    failed = true;
                 }
             }
         }
-        cdata.current = cdata.current.wrapping_add(1);
-        if (cdata.current as usize) >= cdata.files.len() {
-            break;
-        }
-        outcome = cmd_source_file_read(&cdata).await;
+        let Some(path) = files.next() else { break };
+        outcome = file_read_wait(depth.client.as_ref(), &path, |_| None).await;
     }
 
-    let cdata_opt = if !cfg_finished() {
-        cdata.depth_active = false;
-        drop(cdata);
+    let depth = if !cfg_finished() {
+        depth.active = false;
+        drop(depth);
         None
     } else {
-        if cdata.failed {
-            if let Some(client) = cdata.client_handle() {
+        if failed {
+            if let Some(client) = depth.client.as_ref() {
                 if client.attached_session().upgrade().is_none() {
                     client.set_return_value(1);
                 }
             }
         }
-        Some(cdata)
+        Some(depth)
     };
-    if loaded.is_empty() && cdata_opt.is_none() {
+    if loaded.is_empty() && depth.is_none() {
         return ExecOutcome::ok();
     }
     ExecOutcome::tail(move |ctx| {
@@ -188,8 +173,8 @@ async fn cmd_source_file_chain<'a, 'ctx>(
                 sub.add_format(c"current_file", &current_file);
                 let _ = crate::cmd::run::run_list(&commands, &mut sub).await;
             }
-            if let Some(mut cdata) = cdata_opt {
-                cdata.decrement_depth();
+            if let Some(mut depth) = depth {
+                depth.decrement_depth();
                 let queue_client = ctx.client.upgrade();
                 cfg_print_causes(queue_client.as_ref());
             }
@@ -197,13 +182,13 @@ async fn cmd_source_file_chain<'a, 'ctx>(
     })
 }
 
-fn cmd_source_file_add(cdata: &mut cmd_source_file_data, path: &CStr) {
+fn cmd_source_file_add(files: &mut Vec<CString>, path: &CStr) {
     log_debug(format_args!(
         "{}: {}",
         "cmd_source_file_add",
         log_cstr(path)
     ));
-    cdata.files.push(path.to_owned());
+    files.push(path.to_owned());
 }
 
 fn cmd_source_file_quote_for_glob(path: &CStr) -> CString {
@@ -250,26 +235,24 @@ fn cmd_source_file_exec<'a, 'ctx>(
                 ));
             }
         }
-        let mut cdata = Box::new(cmd_source_file_data {
+        let mut depth = SourceDepth {
             client: c.clone(),
-            depth_active: true,
-            flags: 0,
-            failed: false,
-            current: 0,
-            files: Vec::new(),
-        });
+            active: true,
+        };
+        let mut files = Vec::new();
+        let mut flags = 0;
         if args_has(args, 'q' as i32 as u_char) != 0 {
-            cdata.flags |= CMD_PARSE_QUIET;
+            flags |= CMD_PARSE_QUIET;
         }
         if args_has(args, 'n' as i32 as u_char) != 0 {
-            cdata.flags |= CMD_PARSE_PARSEONLY;
+            flags |= CMD_PARSE_PARSEONLY;
         }
         if c.is_none()
             || !c.as_ref().expect("live client").flags() & CLIENT_CONTROL as uint64_t != 0
         {
             let parse_flags = cmd_get_parse_flags(self_0);
             if args_has(args, 'v' as i32 as u_char) != 0 || parse_flags & CMD_PARSE_VERBOSE != 0 {
-                cdata.flags |= CMD_PARSE_VERBOSE;
+                flags |= CMD_PARSE_VERBOSE;
             }
         }
         let cwd_owner =
@@ -287,7 +270,7 @@ fn cmd_source_file_exec<'a, 'ctx>(
                 path = expanded;
             }
             if path == c"-" {
-                cmd_source_file_add(&mut cdata, c"-");
+                cmd_source_file_add(&mut files, c"-");
             } else {
                 let pattern = if path.to_bytes().first() == Some(&b'/') {
                     path.to_owned()
@@ -307,7 +290,7 @@ fn cmd_source_file_exec<'a, 'ctx>(
                 ));
                 match tiri_core::tiri_sys::glob(pattern.as_c_str()) {
                     Err(result) => {
-                        if result != GLOB_NOMATCH || !cdata.flags & CMD_PARSE_QUIET != 0 {
+                        if result != GLOB_NOMATCH || !flags & CMD_PARSE_QUIET != 0 {
                             let error = if result == GLOB_NOMATCH {
                                 ENOENT
                             } else if result == GLOB_NOSPACE {
@@ -329,7 +312,7 @@ fn cmd_source_file_exec<'a, 'ctx>(
                     }
                     Ok(matches) => {
                         for path in &matches {
-                            cmd_source_file_add(&mut cdata, path);
+                            cmd_source_file_add(&mut files, path);
                         }
                     }
                 }
@@ -337,26 +320,25 @@ fn cmd_source_file_exec<'a, 'ctx>(
             }
             i = i.wrapping_add(1);
         }
-        cdata.failed = failed;
-        if !cdata.files.is_empty() {
-            let first = cmd_source_file_read(&cdata);
+        if !files.is_empty() {
             drop(c);
-            return cmd_source_file_chain(self_0, inv, first, cdata).await;
+            return cmd_source_file_chain(self_0, inv, files.into_iter(), depth, flags, failed)
+                .await;
         }
         if !cfg_finished() {
-            cdata.depth_active = false;
+            depth.active = false;
         } else {
-            if cdata.failed {
-                if let Some(client) = cdata.client_handle() {
+            if failed {
+                if let Some(client) = depth.client.as_ref() {
                     if client.attached_session().upgrade().is_none() {
                         client.set_return_value(1);
                     }
                 }
             }
-            cdata.decrement_depth();
+            depth.decrement_depth();
             cfg_print_causes(c.as_ref());
         }
-        drop(cdata);
+        drop(depth);
         if failed {
             ExecOutcome::err()
         } else {
