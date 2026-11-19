@@ -1,6 +1,4 @@
-use crate::arguments::{
-    args_command_state, args_make_commands, args_make_commands_now, args_make_commands_prepare,
-};
+use crate::arguments::{args_make_commands, args_make_commands_now, args_make_commands_prepare};
 use crate::cmd::cmd_get_args;
 use crate::cmd::invocation::{ExecOutcome, Invocation};
 use crate::cmd::parse::cmd_parse_error_uppercase_first;
@@ -24,12 +22,6 @@ use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::job::JobCompletion;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::status::status_message_set;
-
-pub struct cmd_if_shell_data {
-    pub cmd_if: Option<Box<args_command_state>>,
-    pub cmd_else: Option<Box<args_command_state>>,
-    pub client: Option<ClientRef>,
-}
 
 pub static cmd_if_shell_entry: cmd_entry = {
     cmd_entry {
@@ -90,34 +82,19 @@ fn cmd_if_shell_exec<'a, 'ctx>(
             };
             return ExecOutcome::commands(cmdlist);
         }
-        let mut cdata = Box::new(cmd_if_shell_data {
-            cmd_if: None,
-            cmd_else: None,
-            client: None,
-        });
-        cdata.cmd_if = Some(args_make_commands_prepare(
-            self_0,
-            inv,
-            1 as u_int,
-            None,
-            wait,
-            0 as ::core::ffi::c_int,
-        ));
-        if count == 3 as u_int {
-            cdata.cmd_else = Some(args_make_commands_prepare(
-                self_0,
-                inv,
-                2 as u_int,
-                None,
-                wait,
-                0 as ::core::ffi::c_int,
-            ));
-        }
-        if wait != 0 {
-            cdata.client = queue_client.clone();
-        } else {
-            cdata.client = tc_owner.clone();
-        }
+        let mut then_branch = args_make_commands_prepare(self_0, inv, 1, None, wait, 0);
+        let mut else_branch =
+            (count == 3).then(|| args_make_commands_prepare(self_0, inv, 2, None, wait, 0));
+        let mut compile_branch = move |completion: JobCompletion| {
+            let branch = if completion.status.success() {
+                Some(then_branch.as_mut())
+            } else {
+                else_branch.as_deref_mut()
+            };
+            branch
+                .map(|state| args_make_commands(state, &Vec::new()))
+                .transpose()
+        };
         let cwd = ClientRef::working_directory(queue_client.as_ref(), s.as_ref());
         let job = job_run(
             Some(shellcmd.as_c_str()),
@@ -143,7 +120,7 @@ fn cmd_if_shell_exec<'a, 'ctx>(
             job.try_borrow_mut()
                 .expect("newly registered job")
                 .completecb = Some(Box::new(move |completion| {
-                cmd_if_shell_background_done(completion, &mut cdata);
+                cmd_if_shell_background_done(tc_owner.as_ref(), compile_branch(completion));
             }));
             return ExecOutcome::ok();
         }
@@ -152,11 +129,11 @@ fn cmd_if_shell_exec<'a, 'ctx>(
         job.try_borrow_mut()
             .expect("newly registered job")
             .completecb = Some(Box::new(move |completion| {
-            let commands = match cdata.compile_branch(completion) {
+            let commands = match compile_branch(completion) {
                 Ok(commands) => commands,
                 Err(error) => {
                     ClientRef::report_error(
-                        cdata.client.as_ref(),
+                        queue_client.as_ref(),
                         source.as_ref().map(|(file, line)| (file.as_c_str(), *line)),
                         |out| write_cstr(out, error.as_deref()),
                     );
@@ -167,7 +144,6 @@ fn cmd_if_shell_exec<'a, 'ctx>(
         }));
         drop(s);
         drop(tc_owner);
-        drop(queue_client);
         inv.suspend(self_0);
         let Some(commands) = completed.await else {
             return std::future::pending().await;
@@ -179,46 +155,20 @@ fn cmd_if_shell_exec<'a, 'ctx>(
     })
 }
 
-impl cmd_if_shell_data {
-    fn compile_branch(
-        &mut self,
-        completion: JobCompletion,
-    ) -> Result<Option<Rc<cmd_list>>, Option<CString>> {
-        let branch = if completion.status.success() {
-            self.cmd_if.as_deref_mut()
-        } else {
-            self.cmd_else.as_deref_mut()
-        };
-        branch
-            .map(|state| args_make_commands(state, &Vec::new()))
-            .transpose()
-    }
-}
-
-fn cmd_if_shell_background_done(completion: JobCompletion, cdata: &mut cmd_if_shell_data) {
-    match cdata.compile_branch(completion) {
+fn cmd_if_shell_background_done(
+    client: Option<&ClientRef>,
+    branch: Result<Option<Rc<cmd_list>>, Option<CString>>,
+) {
+    match branch {
         Ok(Some(commands)) => {
-            let c = cdata.client.as_ref();
-            let client = c.map_or_else(std::rc::Weak::new, Rc::downgrade);
-            let ctx = Context::new(client, None, None, 0);
-            crate::cmd::run::spawn(c, commands, ctx);
+            let owner = client.map_or_else(std::rc::Weak::new, Rc::downgrade);
+            let ctx = Context::new(owner, None, None, 0);
+            crate::cmd::run::spawn(client, commands, ctx);
         }
         Ok(None) => {}
         Err(mut error) => {
             cmd_parse_error_uppercase_first(&mut error);
-            status_message_set(cdata.client.as_ref(), -1, 1, 0, 0, |out| {
-                write_cstr(out, error.as_deref())
-            });
+            status_message_set(client, -1, 1, 0, 0, |out| write_cstr(out, error.as_deref()));
         }
-    }
-}
-
-impl Drop for cmd_if_shell_data {
-    fn drop(&mut self) {
-        if let Some(client) = self.client.take() {
-            drop(client);
-        }
-        drop(self.cmd_else.take());
-        drop(self.cmd_if.take());
     }
 }
