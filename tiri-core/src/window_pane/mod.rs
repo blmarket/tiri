@@ -37,7 +37,7 @@ use crate::events_payload::{
     event_payload_create, event_payload_set_int, event_payload_set_pane, event_payload_set_string,
     event_payload_set_target, event_payload_set_uint, event_payload_set_window,
 };
-use crate::file::{file_cancel, file_read_wait, FileOutcome};
+use crate::file::{file_cancel, file_read_with_progress_and_completion};
 use crate::format::bytes::write_cstr;
 use crate::grid::grid_cells_look_equal;
 use crate::grid::view::grid_view_string_cells_bytes;
@@ -1561,30 +1561,20 @@ fn window_pane_input_callback(cdata: &window_pane_input_data, buffer: &mut Segme
     buffer.advance(len.min(buffer.len()));
 }
 
-/// Finish the command once client stdin ends. A dead file client never
-/// reports; input that ends after its pane is gone exits the client with 1 and
-/// never resumes (tmux's window_pane_input_callback).
-async fn window_pane_input_complete(
-    wait: impl std::future::Future<Output = Option<FileOutcome>>,
-    file: Weak<std::cell::RefCell<client_file>>,
-    client: crate::shared::client::ClientWeak,
-    wp: u_int,
-) {
-    if wait.await.is_none() {
-        return std::future::pending().await;
+fn window_pane_input_ended(wp: u_int, client: &crate::shared::client::ClientWeak) -> bool {
+    if window_pane_find_by_id(wp).is_some() {
+        return true;
     }
-    {
-        if window_pane_find_by_id(wp).is_some() {
-            return;
-        }
-        if let Some(client) = client.upgrade() {
-            client.request_exit(1);
-        }
-        if let Some(file) = file.upgrade() {
-            file_cancel(&mut file.borrow_mut());
-        }
+    if let Some(client) = client.upgrade() {
+        client.request_exit(1);
     }
-    std::future::pending().await
+    false
+}
+
+async fn window_pane_input_complete(wait: impl std::future::Future<Output = Option<bool>>) {
+    if wait.await != Some(true) {
+        std::future::pending().await
+    }
 }
 
 fn window_pane_start_input(
@@ -1611,19 +1601,21 @@ fn window_pane_start_input(
     {
         return Ok(None);
     }
-    let mut cdata = Box::new(window_pane_input_data {
-        client: c.clone(),
-        wp: wp_id,
-        file: Weak::new(),
-    });
-    let mut input = Weak::new();
-    let wait = file_read_wait(c_owner, c"-", |file| {
-        input = file.clone();
-        cdata.file = file;
-        cdata.into_callback()
-    });
     let client = c_owner.map_or_else(Weak::new, Rc::downgrade);
-    Ok(Some(window_pane_input_complete(wait, input, client, wp_id)))
+    let wait = file_read_with_progress_and_completion(
+        c_owner,
+        c"-",
+        |file| {
+            Box::new(window_pane_input_data {
+                client: c,
+                wp: wp_id,
+                file,
+            })
+            .into_callback()
+        },
+        move |_| window_pane_input_ended(wp_id, &client),
+    );
+    Ok(Some(window_pane_input_complete(wait)))
 }
 
 fn window_pane_update_used_data(
@@ -2308,8 +2300,8 @@ pub mod wait_close_tests {
 #[cfg(feature = "test-support")]
 pub mod input_wait_tests {
     use super::{
-        u_int, uint64_t, window_pane, window_pane_input_complete, window_pane_tree, Client,
-        ClientRef, FileOutcome, Rc, Weak, WindowPane,
+        uint64_t, window_pane, window_pane_input_complete, window_pane_input_ended,
+        window_pane_tree, Client, ClientRef, Rc, Weak, WindowPane,
     };
     use crate::reactor::enqueue;
     use crate::server_client::queue_test_clients as clients;
@@ -2317,26 +2309,16 @@ pub mod input_wait_tests {
     fn append_input(
         runtime: &mut crate::reactor::TestRuntime,
         owner: &ClientRef,
-        done: tiri_rt::oneshot::Receiver<FileOutcome>,
-        wp: u_int,
+        done: tiri_rt::oneshot::Receiver<bool>,
     ) -> Weak<()> {
-        let client = Rc::downgrade(owner);
         let guard = Rc::new(());
         let head = Rc::downgrade(&guard);
         enqueue(Some(owner), async move {
             let _guard = guard;
-            window_pane_input_complete(done, Weak::new(), client, wp).await;
+            window_pane_input_complete(done).await;
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head
-    }
-
-    fn eof() -> FileOutcome {
-        FileOutcome {
-            path: Some(c"-".to_owned()),
-            error: 0,
-            buffer: Default::default(),
-        }
     }
 
     fn exiting(owner: &ClientRef) -> bool {
@@ -2349,12 +2331,17 @@ pub mod input_wait_tests {
         let pane = window_pane::new();
         window_pane_tree::insert(Rc::clone(&pane));
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&mut runtime, &owner, rx, pane.borrow().id);
-        assert!(tx.send(eof()).is_ok());
+        let head = append_input(&mut runtime, &owner, rx);
+        assert!(tx
+            .send(window_pane_input_ended(
+                pane.borrow().id,
+                &Rc::downgrade(&owner)
+            ))
+            .is_ok());
+        pane.destroy();
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(!exiting(&owner));
-        pane.destroy();
     }
 
     pub fn input_ending_after_its_pane_is_gone_exits_the_client_and_parks() {
@@ -2363,9 +2350,12 @@ pub mod input_wait_tests {
         let pane = window_pane::new();
         window_pane_tree::insert(Rc::clone(&pane));
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&mut runtime, &owner, rx, pane.borrow().id);
+        let head = append_input(&mut runtime, &owner, rx);
+        let wp = pane.borrow().id;
         pane.destroy();
-        assert!(tx.send(eof()).is_ok());
+        assert!(tx
+            .send(window_pane_input_ended(wp, &Rc::downgrade(&owner)))
+            .is_ok());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(exiting(&owner));
         assert_eq!(clients::return_value(&owner), 1);
@@ -2377,7 +2367,7 @@ pub mod input_wait_tests {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_rt::oneshot::channel();
-        let head = append_input(&mut runtime, &owner, rx, u_int::MAX);
+        let head = append_input(&mut runtime, &owner, rx);
         drop(tx);
         assert!(!exiting(&owner));
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();

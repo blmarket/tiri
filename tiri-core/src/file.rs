@@ -595,8 +595,17 @@ pub fn file_read_with_completion<T: 'static>(
     path: &CStr,
     complete: impl FnOnce(FileOutcome) -> T + 'static,
 ) -> FileWait<T> {
+    file_read_with_progress_and_completion(client_owner, path, |_| None, complete)
+}
+
+pub(crate) fn file_read_with_progress_and_completion<T: 'static>(
+    client_owner: Option<&ClientRef>,
+    path: &CStr,
+    progress: impl FnOnce(Weak<RefCell<client_file>>) -> client_file_cb,
+    complete: impl FnOnce(FileOutcome) -> T + 'static,
+) -> FileWait<T> {
     let (waiter, done) = tiri_rt::oneshot::channel();
-    let file = file_read_impl(client_owner, path, |_| None);
+    let file = file_read_impl(client_owner, path, |file| progress(Rc::downgrade(file)));
     file.borrow_mut().wait = Some(FileCompletion::Callback(Box::new(move |outcome| {
         let _ = waiter.send(complete(outcome));
     })));
