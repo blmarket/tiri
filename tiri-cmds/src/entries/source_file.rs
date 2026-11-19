@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use tiri_core::arguments::{args_count, args_has, args_parse, args_string};
 use tiri_core::cfg::{cfg_add_cause, cfg_finished, cfg_print_causes};
-use tiri_core::file::file_read_wait;
+use tiri_core::file::{FileOutcome, file_read_with_completion};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
 use tiri_core::log::{log_cstr, log_debug};
@@ -22,7 +22,6 @@ use tiri_core::shared::abi::{u_char, u_int, uint64_t};
 use tiri_core::shared::client::CLIENT_CONTROL;
 use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::errno::ErrorText;
-use tiri_core::shared::target::Target as cmd_find_state;
 
 struct SourceDepth {
     client: Option<ClientRef>,
@@ -84,6 +83,34 @@ impl Drop for SourceDepth {
     }
 }
 
+enum SourceRead {
+    Empty,
+    Commands(Rc<cmd_list>, CString),
+    ReadError(i32, Option<CString>),
+    ParseError(CString),
+}
+
+fn parse_source_read(mut read: FileOutcome, mut input: cmd_parse_input) -> SourceRead {
+    if read.error != 0 {
+        return SourceRead::ReadError(read.error, read.path);
+    }
+    if read.buffer.is_empty() {
+        return SourceRead::Empty;
+    }
+    input.file = read.path;
+    log_debug(format_args!(
+        "loading {}",
+        log_cstr(input.file.as_deref().expect("file read sets the path"))
+    ));
+    match cmd_parse_from_buffer(read.buffer.make_contiguous(), Some(&mut input)) {
+        Ok(_) if input.flags & CMD_PARSE_PARSEONLY != 0 => SourceRead::Empty,
+        Ok(commands) => {
+            SourceRead::Commands(commands, input.file.unwrap_or_else(|| c"(null)".to_owned()))
+        }
+        Err(error) => SourceRead::ParseError(error),
+    }
+}
+
 async fn cmd_source_file_chain<'a, 'ctx>(
     self_0: &'a cmd,
     inv: &'a mut Invocation<'ctx>,
@@ -92,61 +119,47 @@ async fn cmd_source_file_chain<'a, 'ctx>(
     flags: i32,
     mut failed: bool,
 ) -> ExecOutcome {
-    let first = files.next().expect("source-file has a path");
-    let first = file_read_wait(depth.client.as_ref(), &first, |_| None);
     inv.suspend(self_0);
-    let mut loaded: Vec<(Rc<cmd_list>, Option<cmd_find_state>, CString)> = Vec::new();
-    let mut outcome = first.await;
-    loop {
-        let Some(mut read) = outcome else {
-            drop(files);
-            drop(loaded);
-            drop(depth);
-            return std::future::pending().await;
+    let mut loaded = Vec::new();
+    while let Some(path) = files.next() {
+        let input = cmd_parse_input {
+            flags,
+            line: 1,
+            format: Some(inv.format()),
+            c: depth.client.as_ref().map(Rc::downgrade).unwrap_or_default(),
+            ..Default::default()
         };
-        let path = read.path.as_deref();
-        let error = read.error;
-        let bdata: &[u8] = read.buffer.make_contiguous();
-        let target_state = inv.target().clone();
-        if error != 0 {
-            inv.error(|out| {
-                write!(
-                    out,
-                    "{}",
-                    ErrorText(&std::io::Error::from_raw_os_error(error))
-                )?;
-                out.write_all(b": ")?;
-                write_cstr(out, path)
-            });
-        } else if !bdata.is_empty() {
-            let file_path = path.expect("file read sets the path");
-            let mut pi = cmd_parse_input {
-                flags,
-                file: Some(file_path.to_owned()),
-                line: 1 as u_int,
-                format: Some(inv.format()),
-                c: depth
-                    .client
-                    .as_ref()
-                    .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
-                fs: Default::default(),
-            };
-            log_debug(format_args!("loading {}", log_cstr(file_path)));
-            match cmd_parse_from_buffer(bdata, Some(&mut pi)) {
-                Ok(commands) => {
-                    if flags & CMD_PARSE_PARSEONLY == 0 {
-                        let current_file = pi.file.unwrap_or_else(|| c"(null)".to_owned());
-                        loaded.push((commands, Some(target_state), current_file));
-                    }
-                }
-                Err(error) => {
-                    cfg_add_cause(|out| write_cstr(out, error.as_c_str()));
-                    failed = true;
-                }
+        let read = file_read_with_completion(depth.client.as_ref(), &path, move |read| {
+            parse_source_read(read, input)
+        })
+        .await;
+        match read {
+            Some(SourceRead::Empty) => {}
+            Some(SourceRead::Commands(commands, file)) => {
+                loaded.push((commands, file));
+            }
+            Some(SourceRead::ReadError(error, path)) => {
+                inv.error(|out| {
+                    write!(
+                        out,
+                        "{}",
+                        ErrorText(&std::io::Error::from_raw_os_error(error))
+                    )?;
+                    out.write_all(b": ")?;
+                    write_cstr(out, path.as_deref())
+                });
+            }
+            Some(SourceRead::ParseError(error)) => {
+                cfg_add_cause(|out| write_cstr(out, error.as_c_str()));
+                failed = true;
+            }
+            None => {
+                drop(files);
+                drop(loaded);
+                drop(depth);
+                return std::future::pending().await;
             }
         }
-        let Some(path) = files.next() else { break };
-        outcome = file_read_wait(depth.client.as_ref(), &path, |_| None).await;
     }
 
     let depth = if !cfg_finished() {
@@ -166,10 +179,11 @@ async fn cmd_source_file_chain<'a, 'ctx>(
     if loaded.is_empty() && depth.is_none() {
         return ExecOutcome::ok();
     }
+    let current = inv.target().clone();
     ExecOutcome::tail(move |ctx| {
         Box::pin(async move {
-            for (commands, current, current_file) in loaded {
-                let mut sub = ctx.subcontext(current.as_ref());
+            for (commands, current_file) in loaded {
+                let mut sub = ctx.subcontext(Some(&current));
                 sub.add_format(c"current_file", &current_file);
                 let _ = crate::cmd::run::run_list(&commands, &mut sub).await;
             }
