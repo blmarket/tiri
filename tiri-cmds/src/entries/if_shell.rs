@@ -7,6 +7,7 @@ use crate::cmd::parse::cmd_parse_error_uppercase_first;
 use crate::shared::command::CMD_FIND_CANFAIL;
 use crate::shared::command::CMD_FIND_PANE;
 use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, cmd_list};
+use std::ffi::CString;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -142,75 +143,74 @@ fn cmd_if_shell_exec<'a, 'ctx>(
             job.try_borrow_mut()
                 .expect("newly registered job")
                 .completecb = Some(Box::new(move |completion| {
-                cmd_if_shell_callback(completion, &mut cdata, None);
+                cmd_if_shell_background_done(completion, &mut cdata);
             }));
             return ExecOutcome::ok();
         }
+        let source = self_0.file.clone().map(|file| (file, self_0.line));
         let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
         job.try_borrow_mut()
             .expect("newly registered job")
             .completecb = Some(Box::new(move |completion| {
-            let _ = done.send(completion);
+            let commands = match cdata.compile_branch(completion) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    ClientRef::report_error(
+                        cdata.client.as_ref(),
+                        source.as_ref().map(|(file, line)| (file.as_c_str(), *line)),
+                        |out| write_cstr(out, error.as_deref()),
+                    );
+                    None
+                }
+            };
+            let _ = done.send(commands);
         }));
         drop(s);
         drop(tc_owner);
         drop(queue_client);
         inv.suspend(self_0);
-        let Some(completion) = completed.await else {
-            drop(cdata);
+        let Some(commands) = completed.await else {
             return std::future::pending().await;
         };
-        let followup = cmd_if_shell_callback(completion, &mut cdata, Some(inv));
-        drop(cdata);
-        match followup {
+        match commands {
             Some(commands) => ExecOutcome::commands(commands),
             None => ExecOutcome::ok(),
         }
     })
 }
 
-fn cmd_if_shell_callback(
-    completion: JobCompletion,
-    cdata: &mut cmd_if_shell_data,
-    inv: Option<&Invocation<'_>>,
-) -> Option<Rc<cmd_list>> {
-    let c = cdata.client.as_ref();
-    let state = if completion.status.success() {
-        cdata.cmd_if.as_deref_mut()
-    } else {
-        cdata.cmd_else.as_deref_mut()
-    };
-    if let Some(state) = state {
-        match args_make_commands(state, &Vec::new()) {
-            Err(mut error) => {
-                if inv.is_none() {
-                    cmd_parse_error_uppercase_first(&mut error);
-                }
-                let error = error.as_deref();
-                if let Some(inv) = inv {
-                    inv.error(|out| write_cstr(out, error));
-                } else {
-                    status_message_set(
-                        c,
-                        -(1 as ::core::ffi::c_int),
-                        1 as ::core::ffi::c_int,
-                        0 as ::core::ffi::c_int,
-                        0 as ::core::ffi::c_int,
-                        |out| write_cstr(out, error),
-                    );
-                }
-            }
-            Ok(commands) => {
-                if inv.is_some() {
-                    return Some(commands);
-                }
-                let client = c.map_or_else(std::rc::Weak::new, Rc::downgrade);
-                let ctx = Context::new(client, None, None, 0);
-                crate::cmd::run::spawn(c, commands, ctx);
-            }
+impl cmd_if_shell_data {
+    fn compile_branch(
+        &mut self,
+        completion: JobCompletion,
+    ) -> Result<Option<Rc<cmd_list>>, Option<CString>> {
+        let branch = if completion.status.success() {
+            self.cmd_if.as_deref_mut()
+        } else {
+            self.cmd_else.as_deref_mut()
+        };
+        branch
+            .map(|state| args_make_commands(state, &Vec::new()))
+            .transpose()
+    }
+}
+
+fn cmd_if_shell_background_done(completion: JobCompletion, cdata: &mut cmd_if_shell_data) {
+    match cdata.compile_branch(completion) {
+        Ok(Some(commands)) => {
+            let c = cdata.client.as_ref();
+            let client = c.map_or_else(std::rc::Weak::new, Rc::downgrade);
+            let ctx = Context::new(client, None, None, 0);
+            crate::cmd::run::spawn(c, commands, ctx);
+        }
+        Ok(None) => {}
+        Err(mut error) => {
+            cmd_parse_error_uppercase_first(&mut error);
+            status_message_set(cdata.client.as_ref(), -1, 1, 0, 0, |out| {
+                write_cstr(out, error.as_deref())
+            });
         }
     }
-    None
 }
 
 impl Drop for cmd_if_shell_data {
