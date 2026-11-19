@@ -169,7 +169,11 @@ fn file_wait(
     let unlinked = matches!(file.borrow().registration, FileRegistration::Unlinked);
     let local = unlinked.then(|| {
         assert!(file.borrow().completed, "local transfers complete at once");
-        crate::reactor::task_start(move || Ok(async move { file_fire_done_cb(&file) }))
+        tiri_rt::Handle::current()
+            .spawn(async move {
+                tiri_rt::Sleep::next_turn().await.expect("wait for next turn");
+                file_fire_done_cb(&file);
+            })
             .expect("schedule local file completion")
     });
     FileWait {

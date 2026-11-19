@@ -507,6 +507,16 @@ fn kernel_readiness_is_serviced_despite_a_self_waking_task() {
 }
 
 #[test]
+fn next_turn_wait_stays_pending_until_the_runtime_polls() {
+    let mut runtime = Runtime::new().unwrap();
+    let mut wait = Sleep::next_turn();
+    assert!(poll(&mut wait).is_pending());
+    assert!(poll(&mut wait).is_pending());
+    tick(&mut runtime);
+    assert!(matches!(poll(&mut wait), Poll::Ready(Ok(()))));
+}
+
+#[test]
 fn runtime_drop_releases_resources_and_invalidates_old_leaves() {
     let runtime = Runtime::new().unwrap();
     let handle = Handle::current();
