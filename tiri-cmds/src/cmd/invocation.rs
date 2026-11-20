@@ -18,7 +18,7 @@ use tiri_core::events_payload::{
 };
 use tiri_core::format::bytes::{format_message_with, write_cstr};
 use tiri_core::format::{format_create_from_state, format_single_from_state_cstring};
-use tiri_core::hooks::{HookCommandContext, hooks_fire_command, set_running_hook_context};
+use tiri_core::hooks::{GlobalHookState, HookCommandContext, hooks_fire_command, set_global_hook_state};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{time_t, u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
@@ -283,7 +283,7 @@ impl<'ctx> Invocation<'ctx> {
         self.guard(c"end");
         self.suspended.set(true);
         if self.context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0 {
-            set_running_hook_context(None);
+            set_global_hook_state(Some(GlobalHookState::Suspended(self.hook_context())));
         }
     }
 

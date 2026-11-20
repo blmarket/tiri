@@ -14,7 +14,7 @@ use tiri_core::arguments::args_get;
 use tiri_core::cfg::cfg_finished;
 use tiri_core::control::next_control_guard_stamp;
 use tiri_core::format::bytes::{format_message_with, write_cstr};
-use tiri_core::hooks::set_running_hook_context;
+use tiri_core::hooks::{GlobalHookState, set_global_hook_state};
 use tiri_core::key_string::key_string_format;
 use tiri_core::log::{log_bytes, log_debug, log_get_level};
 use tiri_core::server::server_add_message;
@@ -122,7 +122,7 @@ struct GlobalHookClear(bool);
 impl Drop for GlobalHookClear {
     fn drop(&mut self) {
         if self.0 {
-            set_running_hook_context(None);
+            set_global_hook_state(None);
         }
     }
 }
@@ -175,7 +175,7 @@ where
         &suspended,
     );
     if is_global {
-        set_running_hook_context(Some(inv.hook_context()));
+        set_global_hook_state(Some(GlobalHookState::Running(inv.hook_context())));
     }
     inv.guard(c"begin");
 
@@ -183,7 +183,7 @@ where
         let lent = cmd_find_client(Some(&inv), None, 1);
         inv.lend_client(lent.as_ref().map_or_else(std::rc::Weak::new, Rc::downgrade));
         if is_global {
-            set_running_hook_context(Some(inv.hook_context()));
+            set_global_hook_state(Some(GlobalHookState::Running(inv.hook_context())));
         }
     }
     let execution_client = inv.client_weak();
@@ -257,7 +257,7 @@ where
         drop(inv);
         if is_global {
             clear_global.0 = false;
-            set_running_hook_context(None);
+            set_global_hook_state(None);
         }
         for (program, hook_ctx) in hooks {
             let _ = run(program, hook_ctx).await;
@@ -275,7 +275,7 @@ where
 
     if is_global {
         clear_global.0 = false;
-        set_running_hook_context(None);
+        set_global_hook_state(None);
     }
     if was_parked {
         if let Some(tail) = outcome.tail {
@@ -482,7 +482,7 @@ mod suspend_tests {
         tx.send(()).unwrap();
         assert!(trace.borrow().is_empty());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_none());
+        assert!(running_hook_context().is_some());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
@@ -513,7 +513,7 @@ mod suspend_tests {
     }
 
     #[test]
-    fn suspended_hook_context_is_hidden_until_completion() {
+    fn suspended_hook_context_is_visible_between_wake_and_poll() {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let (tx, rx) = channel::<()>();
         let ran = Rc::new(Cell::new(false));
@@ -534,7 +534,7 @@ mod suspend_tests {
         tx.send(()).unwrap();
         assert!(!ran.get());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_none());
+        assert!(running_hook_context().is_some());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(head.upgrade().is_none());

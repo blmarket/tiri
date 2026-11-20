@@ -290,6 +290,17 @@ fn server_loop() -> ::core::ffi::c_int {
     CURRENT_TIME.set(crate::shared::time::unix_seconds(
         std::time::SystemTime::now(),
     ));
+    loop {
+        let mut ran = reactor::drain_server_commands();
+        let mut registry_c_owner = ClientRegistry::first();
+        while let Some(client_owner) = registry_c_owner {
+            ran |= crate::server_client::drain_commands(&client_owner);
+            registry_c_owner = ClientRegistry::next(&client_owner);
+        }
+        if !ran {
+            break;
+        }
+    }
     ClientRef::run_cycle();
     if OptionsScope::GlobalServer.with_local(|oo| options_get_number(oo, c"exit-empty")) == 0
         && !SERVER_EXIT.get()

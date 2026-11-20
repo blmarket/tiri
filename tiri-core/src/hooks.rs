@@ -54,12 +54,27 @@ impl Clone for HookCommandContext {
     }
 }
 
-pub fn set_running_hook_context(ctx: Option<HookCommandContext>) -> Option<HookCommandContext> {
-    RUNNING_HOOK_CONTEXT.with_borrow_mut(|slot| std::mem::replace(slot, ctx))
+pub enum GlobalHookState {
+    Running(HookCommandContext),
+    Suspended(HookCommandContext),
+}
+
+impl GlobalHookState {
+    fn running_context(&self) -> Option<&HookCommandContext> {
+        match self {
+            Self::Running(ctx) => Some(ctx),
+            Self::Suspended(ctx) if crate::reactor::server_queue_is_ready() => Some(ctx),
+            Self::Suspended(_) => None,
+        }
+    }
+}
+
+pub fn set_global_hook_state(state: Option<GlobalHookState>) {
+    GLOBAL_HOOK_STATE.replace(state);
 }
 
 pub fn running_hook_context() -> Option<HookCommandContext> {
-    RUNNING_HOOK_CONTEXT.with_borrow(Clone::clone)
+    GLOBAL_HOOK_STATE.with_borrow(|slot| slot.as_ref()?.running_context().cloned())
 }
 
 #[derive(Default)]
@@ -95,7 +110,7 @@ thread_local! {
     static HOOK_EVENTS: std::cell::RefCell<HooksEvents> = const {
         std::cell::RefCell::new(HooksEvents { events: Vec::new() })
     };
-    static RUNNING_HOOK_CONTEXT: std::cell::RefCell<Option<HookCommandContext>> = const {
+    static GLOBAL_HOOK_STATE: std::cell::RefCell<Option<GlobalHookState>> = const {
         std::cell::RefCell::new(None)
     };
 }
@@ -375,8 +390,11 @@ fn hooks_event_cb(name: &CStr, payload: &mut event_payload) {
     ) {
         return;
     }
-    let suppress = RUNNING_HOOK_CONTEXT
-        .with_borrow(|slot| slot.as_ref().is_some_and(|ctx| ctx.flags & NO_HOOKS != 0));
+    let suppress = GLOBAL_HOOK_STATE.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(GlobalHookState::running_context)
+            .is_some_and(|ctx| ctx.flags & NO_HOOKS != 0)
+    });
     if suppress {
         return;
     }
@@ -471,7 +489,7 @@ fn hooks_monitor_hook_cb(
     {
         return;
     }
-    let active = RUNNING_HOOK_CONTEXT.with_borrow(Clone::clone);
+    let active = running_hook_context();
     for (program, context) in hooks_collect_event(
         std::rc::Weak::new(),
         active.as_ref(),

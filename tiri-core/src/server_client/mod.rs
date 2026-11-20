@@ -2167,6 +2167,10 @@ fn server_client_prepare_sent_key(
 ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>> {
     server_client_prepare_key(owner, event, exec_client, true)
 }
+pub(crate) fn drain_commands(client: &ClientRef) -> bool {
+    let handle = client.borrow().commands.handle();
+    handle.is_some_and(|handle| handle.drain())
+}
 fn server_client_loop() {
     let mut window_cursor = windows::first();
     while let Some(window_owner) = window_cursor.take() {
