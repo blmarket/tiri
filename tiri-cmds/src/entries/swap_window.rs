@@ -1,17 +1,16 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_FIND_WINDOW;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_DEFAULT_MARKED};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_DEFAULT_MARKED, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::resize::recalculate_sizes;
 use tiri_core::server::marked_pane;
 use tiri_core::server_fn::server_redraw_session_group;
-use tiri_core::session::Session;
-use tiri_core::session::session_group_synchronize_from;
+use tiri_core::session::{Session, session_group_synchronize_from};
 use tiri_core::shared::abi::u_char;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::window::winlink;
 use tiri_core::window::Window as _;
@@ -39,17 +38,20 @@ pub static cmd_swap_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_swap_window_exec),
+        exec: Some(|cmd, _, client, source, target, _, _| {
+            Box::pin(cmd_swap_window_exec(cmd, client, source, target))
+        }),
     }
 };
-fn cmd_swap_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_swap_window_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let source = inv.source().clone();
-    let target = inv.target().clone();
+    let source = source_target.clone();
+    let target = command_target.clone();
     let mut src: Option<SessionRef> = source.session_handle();
     let mut dst: Option<SessionRef> = target.session_handle();
     let mut sg_src = tiri_core::refbox::Weak::new();
@@ -69,7 +71,7 @@ fn cmd_swap_window_exec<'a, 'ctx>(
         && sg_dst.is_alive()
         && sg_src == sg_dst
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"can't move window, sessions are grouped")
         });
         return ExecOutcome::err();
@@ -117,5 +119,4 @@ fn cmd_swap_window_exec<'a, 'ctx>(
     }
     recalculate_sizes();
     ExecOutcome::ok()
-})
 }

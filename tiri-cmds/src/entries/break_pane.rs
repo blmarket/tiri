@@ -1,13 +1,13 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
+use crate::cmd::invocation::{self, ExecOutcome};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::events::events_fire_window;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::format_single_cstring;
 use tiri_core::names::default_window_name_cstring;
 use tiri_core::options::{options_get_number, options_set_number};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::window::WindowRef;
 use tiri_core::window::Window as _;
 use tiri_core::winlink::winlink_window;
@@ -19,9 +19,9 @@ use tiri_core::server_fn::{
 };
 use tiri_core::session::Session;
 
-use crate::shared::command::CMD_FIND_WINDOW_INDEX;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_FIND_PANE, CMD_FIND_WINDOW, CMD_FIND_WINDOW_INDEX, cmd, cmd_entry, cmd_entry_flag,
+};
 use tiri_core::shared::abi::u_char;
 use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::session::SessionRef;
@@ -57,18 +57,23 @@ pub static cmd_break_pane_entry: cmd_entry = {
             flags: CMD_FIND_WINDOW_INDEX,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_break_pane_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_break_pane_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
-fn cmd_break_pane_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_break_pane_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
-    let source = inv.source().clone();
-    let tc_owner = inv.target_client();
+    let target = command_target.clone();
+    let source = source_target.clone();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = source.winlink_handle();
     let mut src_s: Option<SessionRef> = source.session_handle();
@@ -81,7 +86,7 @@ fn cmd_break_pane_exec<'a, 'ctx>(
         let mut old_idx: ::core::ffi::c_int = wl.try_borrow().expect("live winlink").idx;
         let mut name: Option<&CStr> = args_get(args, 'n' as i32 as u_char);
         if name.is_some_and(|name| !check_name(name)) {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid window name: ")?;
                 write_cstr(out, name)
             });
@@ -116,7 +121,9 @@ fn cmd_break_pane_exec<'a, 'ctx>(
                 0 as ::core::ffi::c_int,
                 (args_has(args, 'd' as i32 as u_char) == 0) as ::core::ffi::c_int,
             ) {
-                inv.error( |out| write_cstr(out, &*link_error));
+                invocation::error(self_0, execution_client, |out| {
+                    write_cstr(out, &*link_error)
+                });
                 return ExecOutcome::err();
             }
             if let Some(name) = name {
@@ -145,7 +152,7 @@ fn cmd_break_pane_exec<'a, 'ctx>(
                     .with_winlinks(|links| winlink_find_by_index(links, idx))
                     .is_alive()
             {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     write!(out, "index in use: {}", (idx) as i32)
                 });
                 return ExecOutcome::err();
@@ -194,7 +201,7 @@ fn cmd_break_pane_exec<'a, 'ctx>(
             ) {
                 Ok(wl) => wl,
                 Err(error) => {
-                    inv.error( |out| write_cstr(out, &*error));
+                    invocation::error(self_0, execution_client, |out| write_cstr(out, &*error));
                     drop(window);
                     return ExecOutcome::err();
                 }
@@ -215,7 +222,7 @@ fn cmd_break_pane_exec<'a, 'ctx>(
             );
             if args_has(args, 'd' as i32 as u_char) == 0 {
                 (dst_s.as_ref().expect("live session")).select_index(new_idx);
-                inv.context_mut().current = cmd_find_state::from_session(
+                cmd_ctx.current = cmd_find_state::from_session(
                     dst_s.as_ref().expect("live session"),
                     0 as ::core::ffi::c_int,
                 );
@@ -231,7 +238,7 @@ fn cmd_break_pane_exec<'a, 'ctx>(
         }
         if args_has(args, 'P' as i32 as u_char) != 0 {
             let template = args_get(args, 'F' as i32 as u_char).unwrap_or(BREAK_PANE_TEMPLATE);
-            let cf = inv.format();
+            let cf = invocation::format(self_0, cmd_ctx, execution_client);
             let cp = format_single_cstring(
                 Some(&cf),
                 template,
@@ -240,11 +247,10 @@ fn cmd_break_pane_exec<'a, 'ctx>(
                 wl.clone(),
                 Some(&pane_owner),
             );
-            inv.print( |out| write_cstr(out, &*cp));
+            invocation::print(execution_client, |out| write_cstr(out, &*cp));
         }
         ExecOutcome::ok()
     })();
     drop(source_window);
     result
-})
 }

@@ -1,11 +1,10 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_FIND_WINDOW_INDEX;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_FIND_PANE, CMD_FIND_WINDOW, CMD_FIND_WINDOW_INDEX, cmd, cmd_entry, cmd_entry_flag,
+};
 use std::ffi::{CStr, CString};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     args_count, args_flag_values, args_get, args_has, args_parse, args_string, args_to_vector,
 };
@@ -19,15 +18,15 @@ use tiri_core::server_fn::{
 };
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::client::ClientRef;
-use tiri_core::shared::spawn::spawn_context;
-use tiri_core::shared::spawn::{SPAWN_DETACHED, SPAWN_EMPTY, SPAWN_KILL};
+use tiri_core::shared::client::{ClientRef, ClientWeak};
+use tiri_core::shared::spawn::{SPAWN_DETACHED, SPAWN_EMPTY, SPAWN_KILL, spawn_context};
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::window::winlink;
 use tiri_core::tmux::{check_name, clean_name_cstring};
-use tiri_core::window::Window as _;
-use tiri_core::window::{winlink_find_by_index, winlink_next, winlink_shuffle_up, winlinks_minmax};
+use tiri_core::window::{
+    Window as _, winlink_find_by_index, winlink_next, winlink_shuffle_up, winlinks_minmax,
+};
 use tiri_core::winlink::winlink_window;
 
 pub const NEW_WINDOW_TEMPLATE: &std::ffi::CStr = c"#{session_name}:#{window_index}.#{pane_index}";
@@ -53,18 +52,23 @@ pub static cmd_new_window_entry: cmd_entry = {
             flags: CMD_FIND_WINDOW_INDEX,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_new_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_new_window_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
-fn cmd_new_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_new_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let c_owner = inv.client();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut sc: spawn_context = spawn_context {
         geometry: None,
         format: None,
@@ -81,7 +85,7 @@ fn cmd_new_window_exec<'a, 'ctx>(
         flags: 0,
     };
     let mut argv_owner = Vec::new();
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut _tc: Option<ClientRef> = tc_owner.clone();
     let session_owner = target.session_handle().expect("new-window target session");
     let s = Some(session_owner.clone());
@@ -106,12 +110,12 @@ fn cmd_new_window_exec<'a, 'ctx>(
                 .expect("argument is present")
                 .is_empty())
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"command cannot be given for empty pane")
         });
         return ExecOutcome::err();
     }
-    let cf = inv.format();
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
     if let Some(name) = args_get(args, 'n' as i32 as u_char) {
         let expanded = format_single_cstring(
             Some(&cf),
@@ -122,7 +126,7 @@ fn cmd_new_window_exec<'a, 'ctx>(
             None,
         );
         if !check_name(&expanded) {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid window name: ")?;
                 out.write_all(expanded.as_bytes())
             });
@@ -157,7 +161,7 @@ fn cmd_new_window_exec<'a, 'ctx>(
                     if !new_wl.is_alive() {
                         new_wl = wl.clone();
                     } else {
-                        inv.error( |out| {
+                        invocation::error(self_0, execution_client, |out| {
                             out.write_all(b"multiple windows named ")?;
                             write_cstr(out, wname)
                         });
@@ -236,7 +240,7 @@ fn cmd_new_window_exec<'a, 'ctx>(
     match session_owner.spawn_window(&mut sc) {
         Ok(link) => new_wl = link,
         Err(cause) => {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"create window failed: ")?;
                 write_cstr(out, cause.as_c_str())
             });
@@ -247,7 +251,7 @@ fn cmd_new_window_exec<'a, 'ctx>(
     if args_has(args, 'd' as i32 as u_char) == 0
         || new_wl == s.as_ref().expect("live session").current_winlink()
     {
-        inv.context_mut().current =
+        cmd_ctx.current =
             cmd_find_state::from_winlink((new_wl).clone(), 0 as ::core::ffi::c_int);
         server_redraw_session_group(s.as_ref().expect("live session"));
     } else {
@@ -266,13 +270,14 @@ fn cmd_new_window_exec<'a, 'ctx>(
                 .upgrade())
             .as_ref(),
         );
-        inv.print( |out| out.write_all(cp.as_bytes()));
+        invocation::print(execution_client, |out| out.write_all(cp.as_bytes()));
     }
     fs = cmd_find_state::from_winlink((new_wl).clone(), 0 as ::core::ffi::c_int);
-    inv.insert_hook(Some(&fs), self_0, |out| {
-        out.write_all(b"after-new-window")
-    });
+    on_event(
+        cmd_ctx,
+        execution_client,
+        invocation::CommandEvent::Hook(&fs, c"after-new-window"),
+    );
     drop(sc.environ.take());
     ExecOutcome::ok()
-})
 }

@@ -1,18 +1,18 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_CANFAIL};
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_FIND_SESSION, cmd, cmd_entry,
+    cmd_entry_flag,
+};
 use std::ffi::{CStr, CString};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_get, args_has, args_parse, args_string};
 use tiri_core::environ::{environ_find, environ_iter};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::environment::ENVIRON_HIDDEN;
-use tiri_core::shared::environment::{environ, environ_entry};
+use tiri_core::shared::client::ClientWeak;
+use tiri_core::shared::environment::{ENVIRON_HIDDEN, environ, environ_entry};
 use tiri_core::tmux::global_environ;
 pub static cmd_show_environment_entry: cmd_entry = {
     cmd_entry {
@@ -36,7 +36,9 @@ pub static cmd_show_environment_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_environment_exec),
+        exec: Some(|cmd, _, client, _, target, _, _| {
+            Box::pin(cmd_show_environment_exec(cmd, client, target))
+        }),
     }
 };
 fn cmd_show_environment_escape(value: &CStr) -> CString {
@@ -52,7 +54,7 @@ fn cmd_show_environment_escape(value: &CStr) -> CString {
 }
 fn cmd_show_environment_print(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    execution_client: &ClientWeak,
     envent: &environ_entry,
 ) {
     let args = cmd_get_args(self_0);
@@ -64,13 +66,13 @@ fn cmd_show_environment_print(
     }
     if args_has(args, 's' as i32 as u_char) == 0 {
         if let Some(value) = envent.value.as_deref() {
-            inv.print( |out| {
+            invocation::print(execution_client, |out| {
                 out.write_all(envent.name.as_bytes())?;
                 out.write_all(b"=")?;
                 out.write_all(value.to_bytes())
             });
         } else {
-            inv.print( |out| {
+            invocation::print(execution_client, |out| {
                 out.write_all(b"-")?;
                 out.write_all(envent.name.as_bytes())
             });
@@ -79,7 +81,7 @@ fn cmd_show_environment_print(
     }
     if let Some(value) = envent.value.as_deref() {
         let escaped = cmd_show_environment_escape(value);
-        inv.print( |out| {
+        invocation::print(execution_client, |out| {
             out.write_all(envent.name.as_bytes())?;
             out.write_all(b"=\"")?;
             out.write_all(escaped.as_bytes())?;
@@ -88,26 +90,26 @@ fn cmd_show_environment_print(
             out.write_all(b";")
         });
     } else {
-        inv.print( |out| {
+        invocation::print(execution_client, |out| {
             out.write_all(b"unset ")?;
             out.write_all(envent.name.as_bytes())?;
             out.write_all(b";")
         });
     };
 }
-fn cmd_show_environment_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_show_environment_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
 
     let mut envent: Option<&environ_entry> = None;
     let mut name: Option<&CStr> = args_string(args, 0 as u_int);
     let tflag = args_get(args, 't' as i32 as u_char);
     if tflag.is_some() && target.session_handle().is_none() {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"no such session: ")?;
             write_cstr(out, tflag)
         });
@@ -118,12 +120,14 @@ fn cmd_show_environment_exec<'a, 'ctx>(
     } else {
         if target.session_handle().is_none() {
             if tflag.is_some() {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"no such session: ")?;
                     write_cstr(out, tflag)
                 });
             } else {
-                inv.error( |out| out.write_all(b"no current session"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"no current session")
+                });
             }
             return ExecOutcome::err();
         }
@@ -135,21 +139,20 @@ fn cmd_show_environment_exec<'a, 'ctx>(
     if let Some(name) = name {
         envent = environ_find(&env, name);
         if envent.is_none() {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"unknown variable: ")?;
                 write_cstr(out, name)
             });
             return ExecOutcome::err();
         }
-        cmd_show_environment_print(self_0, inv, envent.unwrap());
+        cmd_show_environment_print(self_0, execution_client, envent.unwrap());
         return ExecOutcome::ok();
     }
     for entry in environ_iter(&env) {
         let envent = entry;
-        cmd_show_environment_print(self_0, inv, envent);
+        cmd_show_environment_print(self_0, execution_client, envent);
     }
     ExecOutcome::ok()
-})
 }
 
 #[cfg(test)]

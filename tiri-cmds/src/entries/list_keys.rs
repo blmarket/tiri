@@ -1,33 +1,26 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_list_print_cstring};
-use crate::shared::command::CMD_FIND_PANE;
 use crate::shared::command::{
-    CMD_AFTERHOOK, CMD_LIST_PRINT_ESCAPED, CMD_LIST_PRINT_NO_GROUPS, CMD_STARTSERVER,
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_LIST_PRINT_ESCAPED, CMD_LIST_PRINT_NO_GROUPS,
+    CMD_STARTSERVER, cmd, cmd_entry, cmd_entry_flag,
 };
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::{CStr, CString};
+use tiri_core::actions::Context;
 use tiri_core::arguments::{args, args_get, args_has, args_parse, args_string};
 use tiri_core::bindings::{key_bindings_get_table, key_bindings_has_repeat, key_tables};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::{format_add, format_create, format_defaults, format_expand_cstring};
 use tiri_core::key_string::{key_string_format, key_string_parse_cstr};
-use tiri_core::options::OptionsScope;
-use tiri_core::options::options_get_number;
+use tiri_core::options::{OptionsScope, options_get_number};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
-use tiri_core::shared::client::CLIENT_CONTROL;
-use tiri_core::shared::client::ClientRef;
-use tiri_core::shared::format::FORMAT_NONE;
-use tiri_core::shared::format::format_tree;
-use tiri_core::shared::key::KEY_BINDING_REPEAT;
+use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
+use tiri_core::shared::format::{FORMAT_NONE, format_tree};
 use tiri_core::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_NONE, KEYC_UNKNOWN, key_code,
+    KEY_BINDING_REPEAT, KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_NONE, KEYC_UNKNOWN, key_binding,
+    key_code, key_table,
 };
-use tiri_core::shared::key::{key_binding, key_table};
-use tiri_core::shared::sort::sort_criteria;
-use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END};
+use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END, sort_criteria};
 use tiri_core::sort::{sort_get_key_bindings, sort_get_key_bindings_table, sort_order_from_string};
 use tiri_core::status::status_message_set;
 use tiri_core::text::utf8::utf8_cstrwidth;
@@ -55,7 +48,9 @@ pub static cmd_list_keys_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_STARTSERVER | CMD_AFTERHOOK,
-        exec: Some(cmd_list_keys_exec),
+        exec: Some(|cmd, ctx, client, _, _, tc, _| {
+            Box::pin(cmd_list_keys_exec(cmd, ctx, client, tc))
+        }),
     }
 };
 fn cmd_list_keys_get_prefix(args: &args) -> CString {
@@ -138,14 +133,15 @@ fn cmd_list_keys_format_add_key_binding(ft: &mut format_tree, bd: &key_binding, 
     );
     format_add(ft, c"key_command", |out| write_cstr(out, &*command));
 }
-fn cmd_list_keys_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-    let queue_client = inv.client();
+async fn cmd_list_keys_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
+    let queue_client = execution_client.upgrade();
     let args = cmd_get_args(self_0);
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut table = None;
     let mut only: key_code = KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code;
@@ -162,7 +158,7 @@ fn cmd_list_keys_exec<'a, 'ctx>(
     if let Some(keystr) = keystr {
         only = key_string_parse_cstr(keystr).unwrap_or(KEYC_UNKNOWN);
         if only == KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid key: ")?;
                 write_cstr(out, keystr)
             });
@@ -175,14 +171,16 @@ fn cmd_list_keys_exec<'a, 'ctx>(
         == SORT_END as ::core::ffi::c_int as ::core::ffi::c_uint
         && args_has(args, 'O' as i32 as u_char) != 0
     {
-        inv.error( |out| out.write_all(b"invalid sort order"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"invalid sort order")
+        });
         return ExecOutcome::err();
     }
     sort_crit.reversed = args_has(args, 'r' as i32 as u_char);
     if let Some(tablename) = args_get(args, 'T' as i32 as u_char) {
         table = key_bindings_get_table(tablename, 0 as ::core::ffi::c_int);
         if table.is_none() {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"table ")?;
                 write_cstr(out, tablename)?;
                 out.write_all(b" doesn't exist")
@@ -211,7 +209,7 @@ fn cmd_list_keys_exec<'a, 'ctx>(
         cmd_list_keys_filter_key_list(filter_notes, filter_key, only, &mut bindings);
     }
     if filter_key != 0 && bindings.is_empty() {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"unknown key: ")?;
             write_cstr(out, keystr)
         });
@@ -220,7 +218,7 @@ fn cmd_list_keys_exec<'a, 'ctx>(
     if single != 0 {
         bindings.truncate(1);
     }
-    let cf = inv.format();
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
     let mut ft_owner = format_create(
         queue_client.as_ref(),
         Some(&cf),
@@ -263,7 +261,7 @@ fn cmd_list_keys_exec<'a, 'ctx>(
                 |out| write_cstr(out, &*line),
             );
         } else if !line.is_empty() {
-            inv.print( |out| write_cstr(out, &*line));
+            invocation::print(execution_client, |out| write_cstr(out, &*line));
         }
         if single != 0 {
             break;
@@ -271,5 +269,4 @@ fn cmd_list_keys_exec<'a, 'ctx>(
     }
     drop(ft_owner);
     ExecOutcome::ok()
-})
 }

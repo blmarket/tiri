@@ -51,7 +51,7 @@ mod tests {
     }
 }
 
-use crate::cmd::invocation::{ExecOutcome, Invocation};
+use crate::cmd::invocation::ExecOutcome;
 
 use tiri_core::shared::target::Target as cmd_find_state;
 #[repr(C)]
@@ -92,9 +92,14 @@ pub struct cmd_entry {
     pub exec: Option<cmd_exec_fn>,
 }
 
-pub type cmd_exec_fn = for<'a, 'ctx> fn(
-    &'a cmd,
-    &'a mut Invocation<'ctx>,
+pub type cmd_exec_fn = for<'a> fn(
+    command: &'a cmd,
+    context: &'a mut tiri_core::actions::Context,
+    client: &'a mut ClientWeak,
+    source: &'a cmd_find_state,
+    target: &'a cmd_find_state,
+    target_client: &'a ClientWeak,
+    on_event: &'a mut crate::cmd::invocation::HandleEvent<'a>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ExecOutcome> + 'a>>;
 
 #[derive(Clone, Default)]

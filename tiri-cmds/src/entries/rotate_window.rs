@@ -1,14 +1,11 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::ExecOutcome;
+use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::server_fn::server_redraw_window;
 use tiri_core::shared::target::Target as cmd_find_state;
-use tiri_core::shared::window::WindowRef;
-use tiri_core::shared::window::winlink;
+use tiri_core::shared::window::{WindowRef, winlink};
 use tiri_core::window::Window as _;
 pub static cmd_rotate_window_entry: cmd_entry = {
     cmd_entry {
@@ -32,17 +29,19 @@ pub static cmd_rotate_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_rotate_window_exec),
+        exec: Some(|cmd, ctx, _, _, target, _, _| {
+            Box::pin(cmd_rotate_window_exec(cmd, ctx, target))
+        }),
     }
 };
 
-fn cmd_rotate_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_rotate_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
     let window_owner = target.w.upgrade().expect("live rotation window");
     let result = {
@@ -67,7 +66,7 @@ fn cmd_rotate_window_exec<'a, 'ctx>(
             .or_else(|| window_owner.step_pane(None, down).upgrade())
             .expect("rotation window has an active candidate");
         WindowRef::clone(&(window_owner)).select_pane(&selected_pane, true);
-        inv.context_mut().current =
+        cmd_ctx.current =
             cmd_find_state::from_winlink_pane(wl.clone(), &selected_pane, 0 as ::core::ffi::c_int);
         window_owner.pop_zoom();
         server_redraw_window(&(window_owner));
@@ -75,5 +74,4 @@ fn cmd_rotate_window_exec<'a, 'ctx>(
     };
     drop(window_owner);
     result
-})
 }

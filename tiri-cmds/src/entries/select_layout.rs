@@ -1,13 +1,14 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_has, args_parse, args_string};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::server_fn::server_unzoom_window;
 use tiri_core::shared::abi::u_int;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::window::{LayoutKind, Window as _};
 pub static cmd_select_layout_entry: cmd_entry = {
     cmd_entry {
@@ -31,19 +32,21 @@ pub static cmd_select_layout_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_select_layout_exec),
+        exec: Some(|cmd, _, client, _, target, _, _| {
+            Box::pin(cmd_select_layout_exec(cmd, client, target))
+        }),
     }
 };
 
 /// Arrange the window in the named layout, the next one with -n, or afresh
 /// in its current one.
-fn cmd_select_layout_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_select_layout_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let window_owner = target.w.upgrade().expect("live layout window");
     server_unzoom_window(&window_owner);
     let current = window_owner.layout();
@@ -61,7 +64,7 @@ fn cmd_select_layout_exec<'a, 'ctx>(
         }
         None => {
             let name = args_string(args, 0 as u_int).expect("named layout");
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"unknown layout: ")?;
                 write_cstr(out, &*name)
             });
@@ -70,5 +73,4 @@ fn cmd_select_layout_exec<'a, 'ctx>(
     };
     drop(window_owner);
     result
-})
 }

@@ -1,12 +1,10 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::server_fn::{server_redraw_window, server_unzoom_window};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::window::{LayoutAction, Window as _};
 use tiri_core::window_pane::WindowPane as _;
 
@@ -35,16 +33,18 @@ pub static cmd_resize_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_resize_pane_exec),
+        exec: Some(|cmd, _, client, _, target, _, _| {
+            Box::pin(cmd_resize_pane_exec(cmd, client, target))
+        }),
     }
 };
-fn cmd_resize_pane_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_resize_pane_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let pane_owner = target.wp.upgrade().expect("live resize target pane");
     if args_has(args, b'Z') != 0 && args_has(args, b'T') == 0 {
         let window_owner = target.w.upgrade().expect("live resize target window");
@@ -64,7 +64,9 @@ fn cmd_resize_pane_exec<'a, 'ctx>(
         let toggled = window_owner.layout_action(&pane_owner, LayoutAction::ToggleWidth);
         drop(window_owner);
         if let Err(cause) = toggled {
-            inv.error( |out| out.write_all(cause.to_bytes()));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(cause.to_bytes())
+            });
             return ExecOutcome::err();
         }
     }
@@ -72,5 +74,4 @@ fn cmd_resize_pane_exec<'a, 'ctx>(
         pane_owner.trim_history();
     }
     ExecOutcome::ok()
-})
 }

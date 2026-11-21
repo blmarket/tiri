@@ -1,7 +1,5 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
+use crate::cmd::invocation::{self, ExecOutcome};
 use tiri_core::arguments::{
     args_count, args_flag_values, args_get, args_has, args_parse, args_string,
 };
@@ -10,23 +8,24 @@ use tiri_core::control::{
     control_add_sub, control_clear_window_size, control_continue_pane, control_pause_pane,
     control_remove_sub, control_set_pane_off, control_set_pane_on, control_set_window_size,
 };
-use tiri_core::format::bytes::cstr_suffix;
-use tiri_core::format::bytes::write_cstr;
+use tiri_core::format::bytes::{cstr_suffix, write_cstr};
 use tiri_core::log::{log_cstr, log_debug};
 use tiri_core::monitor::monitor_parse_owned;
 use tiri_core::resize::recalculate_sizes_now;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::text::numbers::{Scan, scan_u32, scan_u32_pair};
 use tiri_core::winlink::winlink_window;
 
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_CLIENT_TFLAG};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag,
+};
 use tiri_core::server_client::Client as _;
 use tiri_core::server_fn::{server_redraw_client, server_status_client};
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
-use tiri_core::shared::client::ClientRef;
-use tiri_core::shared::client::{CLIENT_CONTROL, CLIENT_STATUSFORCE, CLIENT_WINDOWSIZECHANGED};
+use tiri_core::shared::client::{
+    CLIENT_CONTROL, CLIENT_STATUSFORCE, CLIENT_WINDOWSIZECHANGED, ClientRef,
+};
 use tiri_core::shared::layout::Direction;
 use tiri_core::shared::limits::INT_MAX;
 use tiri_core::shared::pane::window_pane;
@@ -59,7 +58,9 @@ pub static cmd_refresh_client_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_TFLAG,
-        exec: Some(cmd_refresh_client_exec),
+        exec: Some(|cmd, _, client, _, _, tc, _| {
+            Box::pin(cmd_refresh_client_exec(cmd, client, tc))
+        }),
     }
 };
 fn cmd_refresh_client_update_subscription(tc_owner: &ClientRef, value: &CStr) {
@@ -77,10 +78,11 @@ fn cmd_refresh_client_update_subscription(tc_owner: &ClientRef, value: &CStr) {
 }
 fn cmd_refresh_client_control_client_size(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
 ) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let size = args_get(args, 'C' as i32 as u_char)
         .expect("-C takes a value")
@@ -92,7 +94,7 @@ fn cmd_refresh_client_control_client_size(
             || y < WINDOW_MINIMUM as u_int
             || y > WINDOW_MAXIMUM as u_int
         {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"size too small or too big")
             });
             return ExecOutcome::err();
@@ -133,7 +135,9 @@ fn cmd_refresh_client_control_client_size(
     }
     let Some((x, y)) = scan_u32_pair(size, b"", b",").or_else(|| scan_u32_pair(size, b"", b"x"))
     else {
-        inv.error( |out| out.write_all(b"bad size argument"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"bad size argument")
+        });
         return ExecOutcome::err();
     };
     if x < WINDOW_MINIMUM as u_int
@@ -141,7 +145,7 @@ fn cmd_refresh_client_control_client_size(
         || y < WINDOW_MINIMUM as u_int
         || y > WINDOW_MAXIMUM as u_int
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"size too small or too big")
         });
         return ExecOutcome::err();
@@ -204,13 +208,13 @@ fn cmd_refresh_report(client: &ClientRef, value: &CStr) {
     pane_owner.update_control_colours(fg, bg);
 }
 
-fn cmd_refresh_client_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_refresh_client_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut adjust: u_int = 0;
     if args_has(args, 'c' as i32 as u_char) != 0
@@ -229,7 +233,7 @@ fn cmd_refresh_client_exec<'a, 'ctx>(
             );
             adjust = parsed.unwrap_or(0) as u_int;
             if let Err(errstr) = parsed {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"adjustment ")?;
                     write_cstr(out, errstr)
                 });
@@ -305,7 +309,7 @@ fn cmd_refresh_client_exec<'a, 'ctx>(
         }
     } else if args_has(args, 'C' as i32 as u_char) != 0 {
         if !(!tc.as_ref().expect("live client").flags() & CLIENT_CONTROL as uint64_t != 0) {
-            return cmd_refresh_client_control_client_size(self_0, inv);
+            return cmd_refresh_client_control_client_size(self_0, execution_client, target_client);
         }
     } else {
         if args_has(args, 'S' as i32 as u_char) != 0 {
@@ -321,9 +325,10 @@ fn cmd_refresh_client_exec<'a, 'ctx>(
         }
         return ExecOutcome::ok();
     }
-    inv.error( |out| out.write_all(b"not a control client"));
+    invocation::error(self_0, execution_client, |out| {
+        out.write_all(b"not a control client")
+    });
     ExecOutcome::err()
-})
 }
 
 #[cfg(test)]

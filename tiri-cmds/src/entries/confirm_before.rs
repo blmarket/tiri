@@ -1,14 +1,12 @@
 use crate::arguments::args_make_commands_now;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_list_first};
-use crate::shared::command::CMD_CLIENT_TFLAG;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, cmd_list};
+use crate::shared::command::{
+    CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag, cmd_list,
+};
 use std::ffi::CString;
-use std::future::Future;
-use std::pin::Pin;
 use std::rc::Rc;
-use tiri_core::actions::Context;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     ARGS_PARSE_COMMANDS_OR_STRING, ArgsParseError, args, args_get, args_has, args_parse,
     args_parse_type,
@@ -16,8 +14,7 @@ use tiri_core::arguments::{
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
-use tiri_core::shared::prompt::PROMPT_TYPE_COMMAND;
-use tiri_core::shared::prompt::{PROMPT_CLOSE, PROMPT_SINGLE};
+use tiri_core::shared::prompt::{PROMPT_CLOSE, PROMPT_SINGLE, PROMPT_TYPE_COMMAND};
 use tiri_core::shared::status::status_prompt_input_cb;
 use tiri_core::status::status_prompt_set;
 use tiri_core::tiri_rt::oneshot;
@@ -44,7 +41,9 @@ pub static cmd_confirm_before_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_CLIENT_TFLAG,
-        exec: Some(cmd_confirm_before_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_confirm_before_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 
@@ -55,84 +54,97 @@ fn cmd_confirm_before_args_parse(
     Ok(ARGS_PARSE_COMMANDS_OR_STRING)
 }
 
-fn cmd_confirm_before_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let args = cmd_get_args(self_0);
-        let tc = inv.target_client();
-        let wait: ::core::ffi::c_int =
-            (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
-        let Some(cmdlist) = args_make_commands_now(self_0, inv, 0, 1) else {
+async fn cmd_confirm_before_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let args = cmd_get_args(self_0);
+    let tc = target_client.upgrade();
+    let wait: ::core::ffi::c_int =
+        (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
+    let Some(cmdlist) = args_make_commands_now(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        command_target,
+        target_client,
+        0,
+        1,
+    ) else {
+        return ExecOutcome::err();
+    };
+    let default_yes = args_has(args, b'y') != 0;
+    let confirm_key = match args_get(args, b'c').map(|key| key.to_bytes()) {
+        None => b'y',
+        Some(&[key @ 32..=126]) => key,
+        Some(_) => {
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"invalid confirm key")
+            });
             return ExecOutcome::err();
-        };
-        let default_yes = args_has(args, b'y') != 0;
-        let confirm_key = match args_get(args, b'c').map(|key| key.to_bytes()) {
-            None => b'y',
-            Some(&[key @ 32..=126]) => key,
-            Some(_) => {
-                inv.error(|out| out.write_all(b"invalid confirm key"));
-                return ExecOutcome::err();
-            }
-        };
-        let new_prompt = if let Some(prompt) = args_get(args, 'p' as i32 as u_char) {
-            let mut bytes = prompt.to_bytes().to_vec();
-            bytes.push(b' ');
-            CString::new(bytes).expect("C string prompt contains no interior NUL")
-        } else {
-            let cmd = cmd_list_first(&cmdlist)
-                .expect("confirmation command")
-                .entry
-                .name;
-            let mut bytes = b"Confirm '".to_vec();
-            bytes.extend_from_slice(cmd.to_bytes());
-            bytes.extend_from_slice(b"'? (");
-            bytes.push(confirm_key);
-            bytes.extend_from_slice(b"/n) ");
-            CString::new(bytes).expect("C string command and validated key contain no interior NUL")
-        };
-        let target = inv.target().clone();
-        if wait != 0 {
-            let (answer, answered) = oneshot::channel();
-            let inputcb = waiting_callback(confirm_key, default_yes, inv.owning_client(), answer);
-            status_prompt_set(
-                &tc.expect("live client"),
-                Some(&target),
-                &new_prompt,
-                None,
-                inputcb,
-                None,
-                PROMPT_SINGLE,
-                PROMPT_TYPE_COMMAND,
-            );
-            drop(target);
-            drop(new_prompt);
-            cmd_confirm_before_wait(self_0, inv, answered, cmdlist).await
-        } else {
-            let inputcb = background_callback(confirm_key, default_yes, cmdlist);
-            status_prompt_set(
-                &tc.expect("live client"),
-                Some(&target),
-                &new_prompt,
-                None,
-                inputcb,
-                None,
-                PROMPT_SINGLE,
-                PROMPT_TYPE_COMMAND,
-            );
-            ExecOutcome::ok()
         }
-    })
+    };
+    let new_prompt = if let Some(prompt) = args_get(args, 'p' as i32 as u_char) {
+        let mut bytes = prompt.to_bytes().to_vec();
+        bytes.push(b' ');
+        CString::new(bytes).expect("C string prompt contains no interior NUL")
+    } else {
+        let cmd = cmd_list_first(&cmdlist)
+            .expect("confirmation command")
+            .entry
+            .name;
+        let mut bytes = b"Confirm '".to_vec();
+        bytes.extend_from_slice(cmd.to_bytes());
+        bytes.extend_from_slice(b"'? (");
+        bytes.push(confirm_key);
+        bytes.extend_from_slice(b"/n) ");
+        CString::new(bytes).expect("C string command and validated key contain no interior NUL")
+    };
+    let target = command_target.clone();
+    if wait != 0 {
+        let (answer, answered) = oneshot::channel();
+        let inputcb = waiting_callback(confirm_key, default_yes, cmd_ctx.client.clone(), answer);
+        status_prompt_set(
+            &tc.expect("live client"),
+            Some(&target),
+            &new_prompt,
+            None,
+            inputcb,
+            None,
+            PROMPT_SINGLE,
+            PROMPT_TYPE_COMMAND,
+        );
+        drop(target);
+        drop(new_prompt);
+        cmd_confirm_before_wait(cmd_ctx, execution_client, on_event, answered, cmdlist).await
+    } else {
+        let inputcb = background_callback(confirm_key, default_yes, cmdlist);
+        status_prompt_set(
+            &tc.expect("live client"),
+            Some(&target),
+            &new_prompt,
+            None,
+            inputcb,
+            None,
+            PROMPT_SINGLE,
+            PROMPT_TYPE_COMMAND,
+        );
+        ExecOutcome::ok()
+    }
 }
 
-async fn cmd_confirm_before_wait<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
+async fn cmd_confirm_before_wait(
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
     answered: oneshot::Receiver<bool>,
     cmdlist: Rc<cmd_list>,
 ) -> ExecOutcome {
-    inv.suspend(self_0);
+    on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
     let Some(confirmed) = answered.await else {
         drop(cmdlist);
         return std::future::pending().await;
@@ -220,8 +232,8 @@ pub mod confirm_before_tests {
         let (answer, answered) = oneshot::channel();
         let cmdlist = Rc::new(cmd_list_new());
         let list = Rc::downgrade(&cmdlist);
-        let item = spawn_invocation(Some(owner), move |cmd_ref, inv| {
-            Box::pin(cmd_confirm_before_wait(cmd_ref, inv, answered, cmdlist))
+        let item = spawn_invocation(Some(owner), move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+            Box::pin(cmd_confirm_before_wait(cmd_ctx, execution_client, on_event, answered, cmdlist))
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let callback = waiting_callback(b'y', default_yes, Rc::downgrade(owner), answer);
@@ -231,7 +243,7 @@ pub mod confirm_before_tests {
     fn append_flag(owner: &ClientRef) -> Rc<Cell<bool>> {
         let ran = Rc::new(Cell::new(false));
         let flag = ran.clone();
-        spawn_invocation(Some(owner), move |_, _| {
+        spawn_invocation(Some(owner), move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 flag.set(true);
                 ExecOutcome::ok()

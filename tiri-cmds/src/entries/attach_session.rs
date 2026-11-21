@@ -1,37 +1,35 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
-use tiri_core::cfg::{cfg_finished, cfg_show_causes};
 use crate::cmd::cmd_get_args;
 use crate::cmd::find::TargetLookup as _;
+use crate::cmd::invocation::{self, ExecOutcome};
 use std::ffi::CStr;
+use tiri_core::actions::Context;
 use tiri_core::arguments::{args_get, args_has, args_parse};
+use tiri_core::cfg::{cfg_finished, cfg_show_causes};
 use tiri_core::compat::imsg::{MSG_DETACH, MSG_DETACHKILL, msgtype};
 use tiri_core::events::events_fire_client;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::format_single_cstring;
 use tiri_core::server_client::ClientRegistry;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::tiri_sys::user_id;
 use tiri_core::window::Window as _;
 
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION, cmd_find_type};
 use crate::shared::command::{
-    CMD_FIND_PREFER_UNATTACHED, CMD_READONLY, CMD_STARTSERVER, CMDQ_STATE_REPEAT,
+    CMD_FIND_PANE, CMD_FIND_PREFER_UNATTACHED, CMD_FIND_SESSION, CMD_READONLY, CMD_STARTSERVER,
+    CMDQ_STATE_REPEAT, cmd, cmd_entry, cmd_entry_flag, cmd_find_type,
 };
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
 use tiri_core::session::sessions;
-use tiri_core::shared::abi::uid_t;
-use tiri_core::shared::abi::{u_char, uint64_t};
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::abi::{u_char, uid_t, uint64_t};
 use tiri_core::shared::client::{
-    CLIENT_ATTACHED, CLIENT_CONTROL, CLIENT_IGNORESIZE, CLIENT_READONLY,
+    CLIENT_ATTACHED, CLIENT_CONTROL, CLIENT_IGNORESIZE, CLIENT_READONLY, ClientRef,
 };
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::window::winlink;
 
+use tiri_core::server_client::Client;
+use tiri_core::session::Session;
 use tiri_core::window_pane::WindowPane as _;
-use tiri_core::{server_client::Client, session::Session};
 pub static cmd_attach_session_entry: cmd_entry = {
     cmd_entry {
         name: c"attach-session",
@@ -54,11 +52,15 @@ pub static cmd_attach_session_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_STARTSERVER | CMD_READONLY,
-        exec: Some(cmd_attach_session_exec),
+        exec: Some(|cmd, ctx, client, _, _, _, _| {
+            Box::pin(cmd_attach_session_exec(cmd, ctx, client))
+        }),
     }
 };
 pub fn cmd_attach_session(
-    inv: &mut Invocation<'_>,
+    command_ref: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &ClientWeak,
     tflag: Option<&CStr>,
     mut dflag: ::core::ffi::c_int,
     mut xflag: ::core::ffi::c_int,
@@ -77,7 +79,7 @@ pub fn cmd_attach_session(
     };
     let mut type_0: cmd_find_type = CMD_FIND_PANE;
     let mut flags: ::core::ffi::c_int = 0;
-    let c_owner = inv.client();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
     let mut c_loop: Option<ClientRef> = None;
     let mut s: Option<SessionRef> = None;
@@ -86,14 +88,16 @@ pub fn cmd_attach_session(
     let mut msgtype: msgtype = 0 as msgtype;
     let mut uid: uid_t = 0;
     if !!sessions::is_empty() {
-        inv.error( |out| out.write_all(b"no sessions"));
+        invocation::error(command_ref, execution_client, |out| {
+            out.write_all(b"no sessions")
+        });
         return ExecOutcome::err();
     }
     if c.is_none() {
         return ExecOutcome::ok();
     }
     if c.as_ref().expect("live client").is_nested() {
-        inv.error( |out| {
+        invocation::error(command_ref, execution_client, |out| {
             out.write_all(b"sessions should be nested with care, unset $TMUX to force")
         });
         return ExecOutcome::err();
@@ -110,7 +114,9 @@ pub fn cmd_attach_session(
         type_0 = CMD_FIND_SESSION;
         flags = CMD_FIND_PREFER_UNATTACHED;
     }
-    if target.find_target(Some(&*inv), tflag, type_0, flags) != 0 as ::core::ffi::c_int {
+    if target.find_target(command_ref, cmd_ctx, execution_client, tflag, type_0, flags)
+        != 0 as ::core::ffi::c_int
+    {
         return ExecOutcome::err();
     }
     s = target.session_handle();
@@ -127,15 +133,15 @@ pub fn cmd_attach_session(
         }
         (s.as_ref().expect("live session")).select_winlink(wl.clone());
         if let Some(wp_value) = wp.as_ref() {
-            inv.context_mut().current =
+            cmd_ctx.current =
                 cmd_find_state::from_winlink_pane(wl.clone(), wp_value, 0 as ::core::ffi::c_int);
         } else {
-            inv.context_mut().current =
+            cmd_ctx.current =
                 cmd_find_state::from_winlink(wl.clone(), 0 as ::core::ffi::c_int);
         }
     }
     if let Some(cflag) = cflag {
-        let cf = inv.format();
+        let cf = invocation::format(command_ref, cmd_ctx, execution_client);
         s.as_ref()
             .expect("target session")
             .set_cwd(Some(format_single_cstring(
@@ -154,7 +160,9 @@ pub fn cmd_attach_session(
         if c.as_ref().expect("live client").flags() & CLIENT_READONLY as uint64_t != 0 {
             uid = c.as_ref().expect("live client").peer_uid();
             if uid != user_id() {
-                inv.error( |out| out.write_all(b"client is read-only"));
+                invocation::error(command_ref, execution_client, |out| {
+                    out.write_all(b"client is read-only")
+                });
                 return ExecOutcome::err();
             }
         }
@@ -210,12 +218,12 @@ pub fn cmd_attach_session(
                 .update_environment(&source);
         }
         c.clone().expect("live client").set_session(s.as_ref());
-        if !inv.flags() & CMDQ_STATE_REPEAT != 0 {
+        if !cmd_ctx.flags & CMDQ_STATE_REPEAT != 0 {
             c.clone().expect("live client").set_key_table(None);
         }
     } else {
         if let Err(cause) = (c_owner.as_ref().expect("terminal client")).open_terminal() {
-            inv.error( |out| {
+            invocation::error(command_ref, execution_client, |out| {
                 out.write_all(b"open terminal failed: ")?;
                 write_cstr(out, &*cause)
             });
@@ -275,14 +283,16 @@ pub fn cmd_attach_session(
     }
     ExecOutcome::ok()
 }
-fn cmd_attach_session_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_attach_session_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     cmd_attach_session(
-        inv,
+        self_0,
+        cmd_ctx,
+        execution_client,
         args_get(args, 't' as i32 as u_char),
         args_has(args, 'd' as i32 as u_char),
         args_has(args, 'x' as i32 as u_char),
@@ -291,5 +301,4 @@ fn cmd_attach_session_exec<'a, 'ctx>(
         args_has(args, 'E' as i32 as u_char),
         args_get(args, 'f' as i32 as u_char),
     )
-})
 }

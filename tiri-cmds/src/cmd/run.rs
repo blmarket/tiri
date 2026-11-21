@@ -1,14 +1,15 @@
 use crate::cmd::find::cmd_find_client;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
+use crate::cmd::invocation::{self, CommandEvent, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry, cmd_print_cstring};
 use crate::shared::command::{
-    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_CFLAG, CMD_CLIENT_TFLAG, CMDQ_STATE_CONTROL,
-    cmd, cmd_list,
+    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_CFLAG, CMD_CLIENT_TFLAG, CMDQ_STATE_CONTROL, cmd,
+    cmd_list,
 };
 use std::ffi::CString;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use tiri_core::actions::Target;
 use tiri_core::actions::{CmdFailed, CmdResult, Context, ProgramRef};
 use tiri_core::arguments::args_get;
 use tiri_core::cfg::cfg_finished;
@@ -16,10 +17,11 @@ use tiri_core::control::next_control_guard_stamp;
 use tiri_core::format::bytes::{format_message_with, write_cstr};
 use tiri_core::key_string::key_string_format;
 use tiri_core::log::{log_bytes, log_debug, log_get_level};
+use tiri_core::reactor::ServerCommand;
 use tiri_core::server::server_add_message;
 use tiri_core::server_client::Client as _;
-use tiri_core::shared::abi::{__uid_t, u_char, uid_t};
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::abi::{__uid_t, uid_t};
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::key::{KEYC_NONE, key_code, key_event};
 use tiri_core::tiri_sys::{user_id, user_name};
 
@@ -120,14 +122,19 @@ async fn run_one(cmd_ref: &cmd, context: &mut Context) -> CmdResult {
     let exec = cmd_get_entry(cmd_ref)
         .exec
         .expect("non-null function pointer");
-    run_with_exec(cmd_ref, context, move |c, inv| exec(c, inv)).await
+    run_with_exec(cmd_ref, context, exec).await
 }
 
 pub(crate) async fn run_with_exec<F>(cmd_ref: &cmd, context: &mut Context, exec: F) -> CmdResult
 where
-    F: for<'a, 'ctx> FnOnce(
+    F: for<'a> FnOnce(
         &'a cmd,
-        &'a mut Invocation<'ctx>,
+        &'a mut tiri_core::actions::Context,
+        &'a mut tiri_core::shared::client::ClientWeak,
+        &'a tiri_core::actions::Target,
+        &'a tiri_core::actions::Target,
+        &'a tiri_core::shared::client::ClientWeak,
+        &'a mut crate::cmd::invocation::HandleEvent<'a>,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>>,
 {
     let saved_client = context.client.upgrade();
@@ -154,136 +161,168 @@ where
     let control_flags = i32::from(context.flags & CMDQ_STATE_CONTROL != 0);
     let suspended = std::cell::Cell::new(false);
     let mut was_parked = false;
-    let mut inv = Invocation::new(
-        context,
-        cmd_ref,
-        guard_stamp,
-        control_flags,
-        &suspended,
-    );
-    inv.guard(c"begin");
-
-    if inv.context().client.upgrade().is_none() {
-        let lent = cmd_find_client(Some(&inv), None, 1);
-        inv.lend_client(lent.as_ref().map_or_else(std::rc::Weak::new, Rc::downgrade));
+    let id = invocation::next_invocation_id();
+    let mut hooks = Vec::new();
+    let mut client = context.client.clone();
+    let track = |ctx: &Context, client: &ClientWeak, suspended| {
+        (ctx.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0).then(|| {
+            ServerCommand::track(invocation::hook_context(cmd_ref, ctx, client), suspended)
+        })
+    };
+    let mut server_command = track(context, &client, false);
+    invocation::guard(&client, c"begin", guard_stamp, control_flags);
+    if client.upgrade().is_none() {
+        let lent = cmd_find_client(Some((cmd_ref, &client)), None, 1);
+        client = lent.as_ref().map_or_else(ClientWeak::new, Rc::downgrade);
+        server_command = track(context, &client, false);
     }
-    let execution_client = inv.client_weak();
 
     let entry = cmd_get_entry(cmd_ref);
-    let args = cmd_get_args(cmd_ref);
     let quiet = i32::from(entry.flags & CMD_CLIENT_CANFAIL != 0);
-    let tc_result = if entry.flags & CMD_CLIENT_CFLAG != 0 {
-        let tc = cmd_find_client(Some(&inv), args_get(args, b'c' as u_char), quiet);
-        if tc.is_none() && quiet == 0 {
-            Err(CmdFailed)
-        } else {
-            Ok(tc)
-        }
+    let flag = if entry.flags & CMD_CLIENT_CFLAG != 0 {
+        Some(b'c')
     } else if entry.flags & CMD_CLIENT_TFLAG != 0 {
-        let tc = cmd_find_client(Some(&inv), args_get(args, b't' as u_char), quiet);
-        if tc.is_none() && quiet == 0 {
-            Err(CmdFailed)
-        } else {
-            Ok(tc)
-        }
+        Some(b't')
     } else {
-        Ok(cmd_find_client(Some(&inv), None, 1))
+        None
     };
-
-    let outcome = match tc_result {
-        Err(CmdFailed) => ExecOutcome::err(),
-        Ok(tc) => {
-            inv.set_target_client(tc.as_ref().map_or_else(std::rc::Weak::new, Rc::downgrade));
-            drop(tc);
-            if inv.resolve_source(cmd_ref, &entry.source).is_err()
-                || inv.resolve_target(cmd_ref, &entry.target).is_err()
-            {
-                ExecOutcome::err()
-            } else {
-                let mut exec_fut = exec(cmd_ref, &mut inv);
-                std::future::poll_fn(|cx| {
-                    let res = exec_fut.as_mut().poll(cx);
-                    if res.is_pending() && suspended.get() {
-                        was_parked = true;
-                    }
-                    res
-                })
-                .await
-            }
-        }
+    let tc = cmd_find_client(
+        Some((cmd_ref, &client)),
+        flag.and_then(|f| args_get(cmd_get_args(cmd_ref), f)),
+        if flag.is_some() { quiet } else { 1 },
+    );
+    let missing = flag.is_some() && quiet == 0 && tc.is_none();
+    let target_client = tc.as_ref().map_or_else(ClientWeak::new, Rc::downgrade);
+    drop(tc);
+    let targets = if missing {
+        Err(CmdFailed)
+    } else {
+        invocation::find_flag(cmd_ref, context, &client, &target_client, &entry.source).and_then(
+            |source| {
+                invocation::find_flag(cmd_ref, context, &client, &target_client, &entry.target)
+                    .map(|target| (source, target))
+            },
+        )
     };
-
-    let tail_client = inv.client_weak();
-
-    if !inv.is_suspended() {
-        if outcome.result.is_ok() && entry.flags & CMD_AFTERHOOK != 0 {
-            let exec_cl = execution_client.upgrade();
-            if let Some(fs) = inv.resolve_hook_target(exec_cl.as_ref()) {
-                inv.insert_hook(Some(&fs), cmd_ref, |out| {
+    let after_hook = |hooks: &mut Vec<_>, ctx: &Context, client: &ClientWeak, target: &Target| {
+        if entry.flags & CMD_AFTERHOOK != 0 {
+            if let Some(fs) = invocation::hook_target(ctx, target, client) {
+                let name = format_message_with(|out| {
                     out.write_all(b"after-")?;
                     write_cstr(out, entry.name)
                 });
+                invocation::collect_hook(hooks, id, cmd_ref, ctx, client, Some(&fs), &name);
             }
         }
-        inv.unlend_client();
+    };
+    let (outcome, target) = match targets {
+        Ok((source, target)) => {
+            let mut handle_event =
+                |ctx: &Context, client: &mut ClientWeak, event: CommandEvent<'_>| match event {
+                    CommandEvent::Hook(fs, name) => {
+                        invocation::collect_hook(
+                            &mut hooks,
+                            id,
+                            cmd_ref,
+                            ctx,
+                            client,
+                            Some(fs),
+                            name,
+                        );
+                    }
+                    CommandEvent::Suspend => {
+                        debug_assert!(!suspended.get(), "command suspended twice");
+                        after_hook(&mut hooks, ctx, client, &target);
+                        *client = ctx.client.clone();
+                        invocation::guard(client, c"end", guard_stamp, control_flags);
+                        suspended.set(true);
+                        server_command = track(ctx, client, true);
+                    }
+                };
+            let outcome = {
+                let mut future = exec(
+                    cmd_ref,
+                    context,
+                    &mut client,
+                    &source,
+                    &target,
+                    &target_client,
+                    &mut handle_event,
+                );
+                std::future::poll_fn(|cx| {
+                    let poll = future.as_mut().poll(cx);
+                    was_parked |= poll.is_pending() && suspended.get();
+                    poll
+                })
+                .await
+            };
+            (outcome, target)
+        }
+        Err(CmdFailed) => (ExecOutcome::err(), Target::default()),
+    };
+    if !suspended.get() {
         if outcome.result.is_err() {
-            let fallback = inv.context().client.upgrade();
-            let fs = inv.resolve_hook_target(fallback.as_ref());
-            inv.insert_hook(fs.as_ref(), cmd_ref, |out| out.write_all(b"command-error"));
-            inv.guard(c"error");
+            let fs = invocation::hook_target(context, &target, &context.client);
+            invocation::collect_hook(
+                &mut hooks,
+                id,
+                cmd_ref,
+                context,
+                &context.client,
+                fs.as_ref(),
+                c"command-error",
+            );
+            invocation::guard(&context.client, c"error", guard_stamp, control_flags);
         } else {
-            inv.guard(c"end");
+            after_hook(&mut hooks, context, &client, &target);
+            invocation::guard(&context.client, c"end", guard_stamp, control_flags);
         }
-        let hooks = inv.take_hooks();
-        drop(inv);
+    }
+    drop(server_command);
+
+    let run_hooks = async move {
         for (program, hook_ctx) in hooks {
             let _ = run(program, hook_ctx).await;
         }
+    };
+    let run_tail = async {
         if let Some(tail) = outcome.tail {
-            let prev = std::mem::replace(&mut context.client, tail_client);
+            let prev = std::mem::replace(&mut context.client, client);
             tail(context).await;
             context.client = prev;
         }
-        return outcome.result;
-    }
-
-    let hooks = inv.take_hooks();
-    drop(inv);
-
+    };
     if was_parked {
-        if let Some(tail) = outcome.tail {
-            let prev = std::mem::replace(&mut context.client, tail_client);
-            tail(context).await;
-            context.client = prev;
-        }
-        for (program, hook_ctx) in hooks {
-            let _ = run(program, hook_ctx).await;
-        }
+        run_tail.await;
+        run_hooks.await;
     } else {
-        for (program, hook_ctx) in hooks {
-            let _ = run(program, hook_ctx).await;
-        }
-        if let Some(tail) = outcome.tail {
-            let prev = std::mem::replace(&mut context.client, tail_client);
-            tail(context).await;
-            context.client = prev;
-        }
+        run_hooks.await;
+        run_tail.await;
     }
-    Ok(())
+    if suspended.get() {
+        Ok(())
+    } else {
+        outcome.result
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_harness {
-    use super::{run_with_exec, ExecOutcome, Future, Invocation, Pin, Rc};
-    use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, CMD_FIND_PANE};
+    use super::{ExecOutcome, Future, Pin, Rc, run_with_exec};
+    use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
     use tiri_core::actions::Context;
     use tiri_core::arguments::{args_create, args_parse};
     use tiri_core::reactor::enqueue;
     use tiri_core::shared::client::ClientRef;
 
-    fn dummy_exec<'a, 'ctx>(
+    fn dummy_exec<'a>(
         _cmd: &'a cmd,
-        _inv: &'a mut Invocation<'ctx>,
+        _: &'a mut tiri_core::actions::Context,
+        _: &'a mut tiri_core::shared::client::ClientWeak,
+        _: &'a tiri_core::actions::Target,
+        _: &'a tiri_core::actions::Target,
+        _: &'a tiri_core::shared::client::ClientWeak,
+        _: &'a mut crate::cmd::invocation::HandleEvent<'a>,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
         Box::pin(async { ExecOutcome::ok() })
     }
@@ -324,9 +363,14 @@ pub(crate) mod test_harness {
 
     pub(crate) fn spawn_invocation<F>(owner: Option<&ClientRef>, exec: F) -> std::rc::Weak<()>
     where
-        F: for<'a, 'ctx> FnOnce(
+        F: for<'a> FnOnce(
                 &'a cmd,
-                &'a mut Invocation<'ctx>,
+                &'a mut tiri_core::actions::Context,
+                &'a mut tiri_core::shared::client::ClientWeak,
+                &'a tiri_core::actions::Target,
+                &'a tiri_core::actions::Target,
+                &'a tiri_core::shared::client::ClientWeak,
+                &'a mut crate::cmd::invocation::HandleEvent<'a>,
             ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>>
             + 'static,
     {
@@ -368,7 +412,7 @@ mod lifecycle_tests {
         tag: &'static str,
     ) -> Weak<()> {
         let trace = trace.clone();
-        spawn_invocation(None, move |_, _| {
+        spawn_invocation(None, move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 trace.borrow_mut().push(tag);
                 ExecOutcome::ok()
@@ -381,7 +425,7 @@ mod lifecycle_tests {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let ran = Rc::new(Cell::new(false));
         let observed = ran.clone();
-        let item = spawn_invocation(None, move |_, _| {
+        let item = spawn_invocation(None, move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 assert!(running_server_command().is_some());
                 observed.set(true);
@@ -399,7 +443,7 @@ mod lifecycle_tests {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace = Rc::new(RefCell::new(Vec::new()));
         let inner_trace = trace.clone();
-        let head = spawn_invocation(None, move |_, _| {
+        let head = spawn_invocation(None, move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 append_recording(&inner_trace, "inserted");
                 assert!(inner_trace.borrow().is_empty());
@@ -429,13 +473,20 @@ mod suspend_tests {
     type Trace = Rc<RefCell<Vec<&'static str>>>;
 
     fn append_suspended(future: impl Future<Output = ()> + 'static) -> Weak<()> {
-        spawn_invocation(None, move |cmd_ref, inv| {
-            Box::pin(async move {
-                inv.suspend(cmd_ref);
-                future.await;
-                ExecOutcome::ok()
-            })
-        })
+        spawn_invocation(
+            None,
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
+                    future.await;
+                    ExecOutcome::ok()
+                })
+            },
+        )
     }
 
     #[test]
@@ -467,17 +518,24 @@ mod suspend_tests {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let body = trace.clone();
-        let head = spawn_invocation(None, move |cmd_ref, inv| {
-            Box::pin(async move {
-                let (tx, rx) = channel::<()>();
-                tx.send(()).unwrap();
-                assert!(body.borrow().is_empty());
-                inv.suspend(cmd_ref);
-                assert_eq!(rx.await, Some(()));
-                body.borrow_mut().push("body");
-                ExecOutcome::ok()
-            })
-        });
+        let head = spawn_invocation(
+            None,
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    let (tx, rx) = channel::<()>();
+                    tx.send(()).unwrap();
+                    assert!(body.borrow().is_empty());
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
+                    assert_eq!(rx.await, Some(()));
+                    body.borrow_mut().push("body");
+                    ExecOutcome::ok()
+                })
+            },
+        );
         let next = append_recording(&trace, "next");
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
@@ -491,17 +549,24 @@ mod suspend_tests {
         let (tx, rx) = channel::<()>();
         let ran = Rc::new(Cell::new(false));
         let body = ran.clone();
-        let head = spawn_invocation(None, move |cmd_ref, inv| {
-            Box::pin(async move {
-                inv.suspend(cmd_ref);
-                assert!(running_server_command().is_none(), "first poll");
-                assert_eq!(rx.await, Some(()));
-                assert!(running_server_command().is_none(), "body");
-                let _ = inv.flags();
-                body.set(true);
-                ExecOutcome::ok()
-            })
-        });
+        let head = spawn_invocation(
+            None,
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
+                    assert!(running_server_command().is_none(), "first poll");
+                    assert_eq!(rx.await, Some(()));
+                    assert!(running_server_command().is_none(), "body");
+                    let _ = cmd_ctx.flags;
+                    body.set(true);
+                    ExecOutcome::ok()
+                })
+            },
+        );
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(running_server_command().is_none());
         tx.send(()).unwrap();
@@ -568,9 +633,9 @@ pub mod client_queue_tests {
     use std::cell::RefCell;
     use std::rc::{Rc, Weak};
     use tiri_core::reactor::enqueue;
+    use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::server_client::queue_test_clients::{attach, return_value};
-    use tiri_core::server_client::Client as _;
     use tiri_core::session::session_new_for_test;
     use tiri_core::shared::client::{ClientRef, ClientWeak};
 
@@ -635,16 +700,23 @@ pub mod client_queue_tests {
         let trace: Rc<RefCell<Vec<&'static str>>> = Default::default();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel::<()>();
         let body = trace.clone();
-        let head = spawn_invocation(None, move |cmd_ref, inv| {
-            Box::pin(async move {
-                inv.suspend(cmd_ref);
-                assert_eq!(rx.await, Some(()));
-                body.borrow_mut().push("body");
-                ExecOutcome::ok()
-            })
-        });
+        let head = spawn_invocation(
+            None,
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
+                    assert_eq!(rx.await, Some(()));
+                    body.borrow_mut().push("body");
+                    ExecOutcome::ok()
+                })
+            },
+        );
         let next_trace = trace.clone();
-        let next = spawn_invocation(None, move |_, _| {
+        let next = spawn_invocation(None, move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 next_trace.borrow_mut().push("next");
                 ExecOutcome::ok()
@@ -653,7 +725,7 @@ pub mod client_queue_tests {
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let owner = clients::with_queue();
         let exec = trace.clone();
-        let sender = spawn_invocation(Some(&owner), move |_, _| {
+        let sender = spawn_invocation(Some(&owner), move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 tx.send(()).unwrap();
                 exec.borrow_mut().push("sent");
@@ -674,24 +746,31 @@ pub mod client_queue_tests {
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
         let (stored, substitute) = (slot.clone(), lent.clone());
-        let head = spawn_invocation(None, move |cmd_ref, inv| {
-            Box::pin(async move {
-                inv.lend_client(Rc::downgrade(&substitute));
-                let c = inv.client();
-                assert!(c.is_some_and(|c| Rc::ptr_eq(&c, &substitute)));
-                let (waiter, fut) = TestWaiter::pair(inv.owning_client());
-                *stored.borrow_mut() = Some(waiter);
-                inv.suspend(cmd_ref);
-                if let Some(status) = fut.await {
-                    if let Some(c) = inv.client() {
-                        if c.attached_session().upgrade().is_none() {
-                            c.set_return_value(status);
+        let head = spawn_invocation(
+            None,
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    *execution_client = Rc::downgrade(&substitute);
+                    let c = execution_client.upgrade();
+                    assert!(c.is_some_and(|c| Rc::ptr_eq(&c, &substitute)));
+                    let (waiter, fut) = TestWaiter::pair(cmd_ctx.client.clone());
+                    *stored.borrow_mut() = Some(waiter);
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
+                    if let Some(status) = fut.await {
+                        if let Some(c) = execution_client.upgrade() {
+                            if c.attached_session().upgrade().is_none() {
+                                c.set_return_value(status);
+                            }
                         }
                     }
-                }
-                ExecOutcome::ok()
-            })
-        });
+                    ExecOutcome::ok()
+                })
+            },
+        );
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_none());
@@ -719,27 +798,35 @@ pub mod client_queue_tests {
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
         let (inserted, substitute) = (slot.clone(), lent.clone());
-        let head = spawn_invocation(None, move |_, inv| {
+        let head = spawn_invocation(None, move |_, _, execution_client, _, _, _, _| {
             Box::pin(async move {
-                inv.lend_client(Rc::downgrade(&substitute));
+                *execution_client = Rc::downgrade(&substitute);
                 ExecOutcome::tail(move |ctx| {
                     Box::pin(async move {
                         let cmd_val = dummy_cmd();
-                        let _ = run_with_exec(&cmd_val, ctx, move |c, child_inv| {
-                            Box::pin(async move {
-                                let (waiter, fut) = TestWaiter::pair(child_inv.owning_client());
-                                *inserted.borrow_mut() = Some(waiter);
-                                child_inv.suspend(c);
-                                if let Some(status) = fut.await {
-                                    if let Some(cl) = child_inv.client() {
-                                        if cl.attached_session().upgrade().is_none() {
-                                            cl.set_return_value(status);
+                        let _ = run_with_exec(
+                            &cmd_val,
+                            ctx,
+                            move |_, child_ctx, child_client, _, _, _, child_event| {
+                                Box::pin(async move {
+                                    let (waiter, fut) = TestWaiter::pair(child_ctx.client.clone());
+                                    *inserted.borrow_mut() = Some(waiter);
+                                    child_event(
+                                        child_ctx,
+                                        child_client,
+                                        crate::cmd::invocation::CommandEvent::Suspend,
+                                    );
+                                    if let Some(status) = fut.await {
+                                        if let Some(cl) = child_client.upgrade() {
+                                            if cl.attached_session().upgrade().is_none() {
+                                                cl.set_return_value(status);
+                                            }
                                         }
                                     }
-                                }
-                                ExecOutcome::ok()
-                            })
-                        })
+                                    ExecOutcome::ok()
+                                })
+                            },
+                        )
                         .await;
                     })
                 })
@@ -762,22 +849,31 @@ pub mod client_queue_tests {
         let slot: Slot = Default::default();
         let inserted = slot.clone();
         let substitute = Rc::downgrade(&lent);
-        let head = spawn_invocation(None, move |_, inv| {
+        let head = spawn_invocation(None, move |_, _, execution_client, _, _, _, _| {
             Box::pin(async move {
-                inv.lend_client(substitute);
+                *execution_client = substitute;
                 ExecOutcome::tail(move |ctx| {
                     Box::pin(async move {
                         let cmd_val = dummy_cmd();
-                        let _ = run_with_exec(&cmd_val, ctx, move |c, child_inv| {
-                            Box::pin(async move {
-                                assert!(tiri_core::reactor::running_server_command().is_some());
-                                let (waiter, future) = TestWaiter::pair(child_inv.owning_client());
-                                *inserted.borrow_mut() = Some(waiter);
-                                child_inv.suspend(c);
-                                let _ = future.await;
-                                ExecOutcome::ok()
-                            })
-                        })
+                        let _ = run_with_exec(
+                            &cmd_val,
+                            ctx,
+                            move |_, child_ctx, child_client, _, _, _, child_event| {
+                                Box::pin(async move {
+                                    assert!(tiri_core::reactor::running_server_command().is_some());
+                                    let (waiter, future) =
+                                        TestWaiter::pair(child_ctx.client.clone());
+                                    *inserted.borrow_mut() = Some(waiter);
+                                    child_event(
+                                        child_ctx,
+                                        child_client,
+                                        crate::cmd::invocation::CommandEvent::Suspend,
+                                    );
+                                    let _ = future.await;
+                                    ExecOutcome::ok()
+                                })
+                            },
+                        )
                         .await;
                     })
                 })

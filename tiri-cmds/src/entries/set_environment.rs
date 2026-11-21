@@ -1,18 +1,18 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_CANFAIL};
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_FIND_SESSION, cmd, cmd_entry,
+    cmd_entry_flag,
+};
 use std::ffi::CStr;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_count, args_get, args_has, args_parse, args_string};
 use tiri_core::environ::{environ_clear, environ_set, environ_unset};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::environment::ENVIRON_HIDDEN;
-use tiri_core::shared::environment::environ;
+use tiri_core::shared::client::ClientWeak;
+use tiri_core::shared::environment::{ENVIRON_HIDDEN, environ};
 use tiri_core::tmux::global_environ_mut;
 pub static cmd_set_environment_entry: cmd_entry = {
     cmd_entry {
@@ -36,26 +36,32 @@ pub static cmd_set_environment_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_set_environment_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_set_environment_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
-fn cmd_set_environment_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_set_environment_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
 
     let mut name: &CStr = args_string(args, 0 as u_int).expect("argument is present");
     let mut value: Option<&CStr> = None;
     let mut expanded: Option<std::ffi::CString> = None;
     if name.is_empty() {
-        inv.error( |out| out.write_all(b"empty variable name"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"empty variable name")
+        });
         return ExecOutcome::err();
     }
     if name.to_bytes().contains(&b'=') {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"variable name contains =")
         });
         return ExecOutcome::err();
@@ -66,19 +72,28 @@ fn cmd_set_environment_exec<'a, 'ctx>(
         value = args_string(args, 1 as u_int);
     }
     if let Some(unexpanded) = value.filter(|_| args_has(args, 'F' as i32 as u_char) != 0) {
-        expanded = Some(inv.format_single( unexpanded));
+        expanded = Some(invocation::format_single(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            target_client,
+            command_target,
+            unexpanded,
+        ));
         value = expanded.as_deref();
     }
     let global = args_has(args, b'g') != 0;
     let session = target.session_handle();
     if !global && session.is_none() {
         if let Some(target) = args_get(args, b't') {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"no such session: ")?;
                 out.write_all(target.to_bytes())
             });
         } else {
-            inv.error( |out| out.write_all(b"no current session"));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"no current session")
+            });
         }
         return ExecOutcome::err();
     }
@@ -94,7 +109,7 @@ fn cmd_set_environment_exec<'a, 'ctx>(
         None
     };
     if let Some(error) = error {
-        inv.error( |out| out.write_all(error));
+        invocation::error(self_0, execution_client, |out| out.write_all(error));
         return ExecOutcome::err();
     }
     let hidden = if args_has(args, b'h') != 0 {
@@ -121,5 +136,4 @@ fn cmd_set_environment_exec<'a, 'ctx>(
             .expect("session environment");
     }
     ExecOutcome::ok()
-})
 }

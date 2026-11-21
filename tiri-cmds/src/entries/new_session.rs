@@ -1,12 +1,11 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
-use tiri_core::cfg::{cfg_finished, cfg_show_causes};
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
 use crate::entries::attach_session::cmd_attach_session;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     args_count, args_flag_values, args_get, args_has, args_parse, args_to_vector,
 };
+use tiri_core::cfg::{cfg_finished, cfg_show_causes};
 use tiri_core::compat::strtonum::strtonum;
 use tiri_core::environ::{environ_create, environ_put, environ_update};
 use tiri_core::events::events_fire_session;
@@ -16,20 +15,20 @@ use tiri_core::options::{
     OptionsScope, options_get_number, options_get_string, options_set_string,
 };
 use tiri_core::server_client::Client as _;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::text::numbers::scan_u32_pair;
 
 use crate::shared::command::{
-    CMD_FIND_CANFAIL, CMD_STARTSERVER, CMD_TARGET_SESSION_USAGE, CMDQ_STATE_REPEAT,
+    CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_FIND_SESSION, CMD_STARTSERVER, CMD_TARGET_SESSION_USAGE,
+    CMDQ_STATE_REPEAT, cmd, cmd_entry, cmd_entry_flag,
 };
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::{CStr, CString};
 use tiri_core::options::options;
-use tiri_core::session::Session;
-use tiri_core::session::{session_group_add, session_group_synchronize_to, session_groups};
+use tiri_core::session::{
+    Session, session_group_add, session_group_synchronize_to, session_groups,
+};
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
-use tiri_core::shared::client::ClientRef;
-use tiri_core::shared::client::{CLIENT_ATTACHED, CLIENT_CONTROL};
+use tiri_core::shared::client::{CLIENT_ATTACHED, CLIENT_CONTROL, ClientRef};
 use tiri_core::shared::environment::environ;
 use tiri_core::shared::limits::USHRT_MAX;
 use tiri_core::shared::session::SessionRef;
@@ -65,7 +64,9 @@ pub static cmd_new_session_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_STARTSERVER,
-        exec: Some(cmd_new_session_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_new_session_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
 pub static cmd_has_session_entry: cmd_entry = {
@@ -90,20 +91,24 @@ pub static cmd_has_session_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_new_session_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_new_session_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
-fn cmd_new_session_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-    let queue_client = inv.client();
+async fn cmd_new_session_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let queue_client = execution_client.upgrade();
     let mut queue_client_ptr: Option<ClientRef> = queue_client.clone();
     let mut current_block: u64;
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
-    let c_owner = inv.client();
+    let target = command_target.clone();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
     let mut s: Option<SessionRef> = None;
     let mut as_0: Option<SessionRef> = None;
@@ -157,12 +162,12 @@ fn cmd_new_session_exec<'a, 'ctx>(
     if args_has(args, 't' as i32 as u_char) != 0
         && (count != 0 as u_int || args_has(args, 'n' as i32 as u_char) != 0)
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"command or window name given with target")
         });
         return ExecOutcome::err();
     }
-    let cf = inv.format();
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
     if let Some(tmp) = args_get(args, 'n' as i32 as u_char) {
         let ename = format_single_cstring(
             Some(&cf),
@@ -173,7 +178,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
             None,
         );
         if !check_name(&ename) {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid window name: ")?;
                 out.write_all(ename.as_bytes())
             });
@@ -193,7 +198,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
             None,
         );
         if !check_name(&ename) {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid session name: ")?;
                 out.write_all(ename.as_bytes())
             });
@@ -217,7 +222,9 @@ fn cmd_new_session_exec<'a, 'ctx>(
             }
             if let Some(as_0_value) = as_0.as_ref() {
                 retval = cmd_attach_session(
-                    inv,
+                    self_0,
+                    cmd_ctx,
+                    execution_client,
                     Some(&*(as_0_value.name())),
                     args_has(args, 'D' as i32 as u_char),
                     args_has(args, 'X' as i32 as u_char),
@@ -233,7 +240,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
             .as_deref()
             .is_some_and(|sname| tiri_core::session::sessions::find(sname).is_some())
         {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"duplicate session: ")?;
                 write_cstr(out, sname_owned.as_deref())
             });
@@ -258,7 +265,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                     prefix = Some(groupwith_value.name().clone());
                     current_block = 6717214610478484138;
                 } else if !check_name(group) {
-                    inv.error( |out| {
+                    invocation::error(self_0, execution_client, |out| {
                         out.write_all(b"invalid session group name: ")?;
                         write_cstr(out, group)
                     });
@@ -309,7 +316,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                             != 0
                     {
                         if queue_client_ptr.as_ref().expect("live client").is_nested() {
-                            inv.error( |out| {
+                            invocation::error(self_0, execution_client, |out| {
                                 out.write_all(
                                     b"sessions should be nested with care, unset $TMUX to force",
                                 )
@@ -330,7 +337,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                 if let Err(open_error) =
                                     (c_owner.as_ref().expect("terminal client")).open_terminal()
                                 {
-                                    inv.error( |out| {
+                                    invocation::error(self_0, execution_client, |out| {
                                         out.write_all(b"open terminal failed: ")?;
                                         out.write_all(open_error.as_bytes())
                                     });
@@ -362,7 +369,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                             );
                                             dsx = parsed.unwrap_or(0) as u_int;
                                             if let Err(errstr) = parsed {
-                                                inv.error( |out| {
+                                                invocation::error(self_0, execution_client, |out| {
                                                     out.write_all(b"width ")?;
                                                     write_cstr(out, errstr)
                                                 });
@@ -396,7 +403,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                     );
                                                     dsy = parsed.unwrap_or(0) as u_int;
                                                     if let Err(errstr) = parsed {
-                                                        inv.error( |out| {
+                                                        invocation::error(self_0, execution_client, |out| {
                                                             out.write_all(b"height ")?;
                                                             write_cstr(out, errstr)
                                                         });
@@ -551,7 +558,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                             (0 as ::core::ffi::c_int) != 0,
                                                             c"cmd_new_session_exec",
                                                         );
-                                                        inv.error( |out| {
+                                                        invocation::error(self_0, execution_client, |out| {
                                                             out.write_all(
                                                                 b"create window failed: ",
                                                             )?;
@@ -638,7 +645,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                             c.clone()
                                                                 .expect("live client")
                                                                 .set_session(s.as_ref());
-                                                            if !inv.flags()
+                                                            if !cmd_ctx.flags
                                                                 & CMDQ_STATE_REPEAT
                                                                 != 0
                                                             {
@@ -665,7 +672,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                                 .clone(),
                                                                 None,
                                                             );
-                                                            inv.print( |out| {
+                                                            invocation::print(execution_client, |out| {
                                                                 out.write_all(cp.as_bytes())
                                                             });
                                                         }
@@ -679,7 +686,7 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                         }
                                                         if args_has(args, 'd' as i32 as u_char) == 0
                                                         {
-                                                            inv.context_mut().current =
+                                                            cmd_ctx.current =
                                                                 cmd_find_state::from_session(
                                                                     &s.clone()
                                                                         .expect("live session"),
@@ -690,9 +697,14 @@ fn cmd_new_session_exec<'a, 'ctx>(
                                                             &s.clone().expect("live session"),
                                                             0 as ::core::ffi::c_int,
                                                         );
-                                                        inv.insert_hook(Some(&fs), self_0, |out| {
-                                                                out.write_all(b"after-new-session")
-                                                            });
+                                                        on_event(
+                                                            cmd_ctx,
+                                                            execution_client,
+                                                            invocation::CommandEvent::Hook(
+                                                                &fs,
+                                                                c"after-new-session",
+                                                            ),
+                                                        );
                                                         if cfg_finished() {
                                                             cfg_show_causes(s.as_ref());
                                                         }
@@ -711,5 +723,4 @@ fn cmd_new_session_exec<'a, 'ctx>(
         }
     }
     ExecOutcome::err()
-})
 }

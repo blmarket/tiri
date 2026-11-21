@@ -1,8 +1,7 @@
 //! Building command lists from command arguments.
 
-use crate::cmd::invocation::Invocation;
 use crate::cmd::parse::cmd_parse_from_string;
-use crate::cmd::{cmd_get_args, cmd_get_source, cmd_list_copy, cmd_list_first};
+use crate::cmd::{cmd_get_args, cmd_get_source, cmd_list_copy, cmd_list_first, invocation};
 use crate::shared::command::{cmd, cmd_list, cmd_parse_input};
 use std::ffi::{CStr, CString};
 use std::rc::Rc;
@@ -37,29 +36,47 @@ impl args_command_state {
 
 pub fn args_make_commands_now(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    cmd_ctx: &tiri_core::actions::Context,
+    execution_client: &tiri_core::shared::client::ClientWeak,
+    command_target: &tiri_core::actions::Target,
+    target_client: &tiri_core::shared::client::ClientWeak,
     idx: u_int,
     expand: ::core::ffi::c_int,
 ) -> Option<Rc<cmd_list>> {
-    let mut state = args_make_commands_prepare(self_0, inv, idx, None, 0, expand);
+    let mut state = args_make_commands_prepare(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        command_target,
+        target_client,
+        idx,
+        None,
+        0,
+        expand,
+    );
     match args_make_commands(&mut state, &Vec::new()) {
         Ok(commands) => Some(commands),
         Err(error) => {
-            inv.error(|out| write_cstr(out, error.as_deref()));
+            invocation::error(self_0, execution_client, |out| {
+                write_cstr(out, error.as_deref())
+            });
             None
         }
     }
 }
 pub fn args_make_commands_prepare(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    cmd_ctx: &tiri_core::actions::Context,
+    execution_client: &tiri_core::shared::client::ClientWeak,
+    command_target: &tiri_core::actions::Target,
+    target_client: &tiri_core::shared::client::ClientWeak,
     mut idx: u_int,
     default_command: Option<&'static CStr>,
     mut wait: ::core::ffi::c_int,
     mut expand: ::core::ffi::c_int,
 ) -> Box<args_command_state> {
-    let target = inv.target().clone();
-    let tc_owner = inv.target_client();
+    let target = command_target.clone();
+    let tc_owner = target_client.upgrade();
     let args = cmd_get_args(self_0);
     let mut state = Box::new(args_command_state::empty());
     let values = &args.values;
@@ -74,7 +91,14 @@ pub fn args_make_commands_prepare(
         default_command.unwrap_or_else(|| fatalx(|out| out.write_all(b"argument out of range")))
     };
     if expand != 0 {
-        state.cmd = Some(inv.format_single(command));
+        state.cmd = Some(invocation::format_single(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            target_client,
+            command_target,
+            command,
+        ));
     } else {
         state.cmd = Some(command.to_owned());
     }
@@ -85,7 +109,7 @@ pub fn args_make_commands_prepare(
         log_cstr(state.cmd.as_deref().unwrap_or(c"(null)"))
     ));
     if wait != 0 {
-        state.pi.format = Some(inv.format());
+        state.pi.format = Some(invocation::format(self_0, cmd_ctx, execution_client));
     }
     let (source, line) = cmd_get_source(self_0);
     state.pi.line = line;

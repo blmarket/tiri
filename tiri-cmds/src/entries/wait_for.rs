@@ -1,14 +1,15 @@
 use crate::cmd::cmd_get_args;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
 use std::future::Future;
 use std::pin::Pin;
+use tiri_core::actions::Context;
 use tiri_core::arguments::{args, args_get, args_has, args_parse, args_string};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::hooks::hooks_valid_event_name;
 use tiri_core::shared::abi::{u_char, u_int};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::wait::{
     wait_channel_list, wait_channel_lock, wait_channel_signal, wait_channel_unlock,
     wait_channel_wait, wait_channel_wake, wait_event_list, wait_event_wait, wait_event_wake,
@@ -36,88 +37,92 @@ pub static cmd_wait_for_entry: cmd_entry = {
             flags: 0,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_wait_for_exec),
+        exec: Some(|cmd, ctx, client, _, _, _, event| {
+            Box::pin(cmd_wait_for_exec(cmd, ctx, client, event))
+        }),
     }
 };
 
-fn cmd_wait_for_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let args = cmd_get_args(self_0);
-        let name: &CStr = args_string(args, 0 as u_int).expect("argument is present");
-        if args_has(args, 'E' as i32 as u_char) != 0 {
-            return cmd_wait_for_event(self_0, inv, name, args).await;
+async fn cmd_wait_for_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let args = cmd_get_args(self_0);
+    let name: &CStr = args_string(args, 0 as u_int).expect("argument is present");
+    if args_has(args, 'E' as i32 as u_char) != 0 {
+        return cmd_wait_for_event(self_0, cmd_ctx, execution_client, on_event, name, args).await;
+    }
+    if args_has(args, 'l' as i32 as u_char) != 0 {
+        for owner in wait_channel_list(name) {
+            invocation::print(execution_client, |out| write_cstr(out, owner.as_c_str()));
         }
-        if args_has(args, 'l' as i32 as u_char) != 0 {
-            for owner in wait_channel_list(name) {
-                inv.print(|out| write_cstr(out, owner.as_c_str()));
-            }
-            return ExecOutcome::ok();
-        }
-        if args_has(args, 'w' as i32 as u_char) != 0 {
-            let client_name: &CStr = args_get(args, 'w' as i32 as u_char).expect("-w has a value");
-            wait_channel_wake(name, client_name);
-            return ExecOutcome::ok();
-        }
-        if args_has(args, 'S' as i32 as u_char) != 0 {
-            wait_channel_signal(name);
-            return ExecOutcome::ok();
-        }
-        if args_has(args, 'L' as i32 as u_char) != 0 {
-            let c = inv.client();
-            let res = wait_channel_lock(c.as_ref(), inv.owning_client(), name);
-            drop(c);
-            return match res {
-                Ok(Some(fut)) => {
-                    inv.suspend(self_0);
-                    fut.await;
-                    ExecOutcome::ok()
-                }
-                Ok(None) => ExecOutcome::ok(),
-                Err(err) => {
-                    inv.error(|out| write_cstr(out, err));
-                    ExecOutcome::err()
-                }
-            };
-        }
-        if args_has(args, 'U' as i32 as u_char) != 0 {
-            return match wait_channel_unlock(name) {
-                Ok(()) => ExecOutcome::ok(),
-                Err(err) => {
-                    inv.error(|out| write_cstr(out, &*err));
-                    ExecOutcome::err()
-                }
-            };
-        }
-        let c = inv.client();
-        let res = wait_channel_wait(c.as_ref(), inv.owning_client(), name);
+        return ExecOutcome::ok();
+    }
+    if args_has(args, 'w' as i32 as u_char) != 0 {
+        let client_name: &CStr = args_get(args, 'w' as i32 as u_char).expect("-w has a value");
+        wait_channel_wake(name, client_name);
+        return ExecOutcome::ok();
+    }
+    if args_has(args, 'S' as i32 as u_char) != 0 {
+        wait_channel_signal(name);
+        return ExecOutcome::ok();
+    }
+    if args_has(args, 'L' as i32 as u_char) != 0 {
+        let c = execution_client.upgrade();
+        let res = wait_channel_lock(c.as_ref(), cmd_ctx.client.clone(), name);
         drop(c);
-        match res {
+        return match res {
             Ok(Some(fut)) => {
-                inv.suspend(self_0);
+                on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
                 fut.await;
                 ExecOutcome::ok()
             }
             Ok(None) => ExecOutcome::ok(),
             Err(err) => {
-                inv.error(|out| write_cstr(out, err));
+                invocation::error(self_0, execution_client, |out| write_cstr(out, err));
                 ExecOutcome::err()
             }
+        };
+    }
+    if args_has(args, 'U' as i32 as u_char) != 0 {
+        return match wait_channel_unlock(name) {
+            Ok(()) => ExecOutcome::ok(),
+            Err(err) => {
+                invocation::error(self_0, execution_client, |out| write_cstr(out, &*err));
+                ExecOutcome::err()
+            }
+        };
+    }
+    let c = execution_client.upgrade();
+    let res = wait_channel_wait(c.as_ref(), cmd_ctx.client.clone(), name);
+    drop(c);
+    match res {
+        Ok(Some(fut)) => {
+            on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
+            fut.await;
+            ExecOutcome::ok()
         }
-    })
+        Ok(None) => ExecOutcome::ok(),
+        Err(err) => {
+            invocation::error(self_0, execution_client, |out| write_cstr(out, err));
+            ExecOutcome::err()
+        }
+    }
 }
 
-async fn cmd_wait_for_event<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
+async fn cmd_wait_for_event(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
     name: &CStr,
     args: &args,
 ) -> ExecOutcome {
     let filter: Option<&CStr> = args_get(args, 'F' as i32 as u_char);
     if hooks_valid_event_name(name) == 0 {
-        inv.error(|out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"invalid event: ")?;
             write_cstr(out, name)
         });
@@ -125,7 +130,7 @@ async fn cmd_wait_for_event<'a, 'ctx>(
     }
     if args_has(args, 'l' as i32 as u_char) != 0 {
         for owner in wait_event_list(name) {
-            inv.print(|out| write_cstr(out, owner.as_c_str()));
+            invocation::print(execution_client, |out| write_cstr(out, owner.as_c_str()));
         }
         return ExecOutcome::ok();
     }
@@ -134,16 +139,16 @@ async fn cmd_wait_for_event<'a, 'ctx>(
         return match wait_event_wake(name, client_name) {
             Ok(()) => ExecOutcome::ok(),
             Err(err) => {
-                inv.error(|out| write_cstr(out, &*err));
+                invocation::error(self_0, execution_client, |out| write_cstr(out, &*err));
                 ExecOutcome::err()
             }
         };
     }
-    let c = inv.client();
-    let format = filter.map(|_| inv.format());
+    let c = execution_client.upgrade();
+    let format = filter.map(|_| invocation::format(self_0, cmd_ctx, execution_client));
     let res = wait_event_wait(
         c.as_ref(),
-        inv.owning_client(),
+        cmd_ctx.client.clone(),
         format,
         name,
         filter,
@@ -152,12 +157,12 @@ async fn cmd_wait_for_event<'a, 'ctx>(
     drop(c);
     match res {
         Ok(fut) => {
-            inv.suspend(self_0);
+            on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
             fut.await;
             ExecOutcome::ok()
         }
         Err(err) => {
-            inv.error(|out| write_cstr(out, err));
+            invocation::error(self_0, execution_client, |out| write_cstr(out, err));
             ExecOutcome::err()
         }
     }
@@ -165,7 +170,7 @@ async fn cmd_wait_for_event<'a, 'ctx>(
 
 #[cfg(feature = "test-support")]
 pub mod wait_for_tests {
-    use super::{CStr, Future, Invocation, Pin, cmd, cmd_wait_for_entry, cmd_wait_for_event};
+    use super::{CStr, Future, Pin, cmd_wait_for_entry, cmd_wait_for_event, invocation};
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
     use std::cell::RefCell;
@@ -223,9 +228,10 @@ pub mod wait_for_tests {
             .unzip()
     }
 
-    type WaitOp = for<'a, 'ctx> fn(
-        &'a cmd,
-        &'a mut Invocation<'ctx>,
+    type WaitOp = for<'a> fn(
+        &'a mut tiri_core::actions::Context,
+        &'a mut tiri_core::shared::client::ClientWeak,
+        &'a mut crate::cmd::invocation::HandleEvent<'a>,
         &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>>;
 
@@ -235,48 +241,53 @@ pub mod wait_for_tests {
         name: &'static CStr,
         exec: WaitOp,
     ) -> Weak<()> {
-        let item = spawn_invocation(Some(owner), move |cmd_ref, inv| exec(cmd_ref, inv, name));
+        let item = spawn_invocation(Some(owner), move |_, ctx, client, _, _, _, on_event| {
+            exec(ctx, client, on_event, name)
+        });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         item
     }
 
-    fn wait_fn<'a, 'ctx>(
-        cmd_ref: &'a cmd,
-        inv: &'a mut Invocation<'ctx>,
+    fn wait_fn<'a>(
+        cmd_ctx: &'a mut tiri_core::actions::Context,
+        execution_client: &'a mut tiri_core::shared::client::ClientWeak,
+        on_event: &'a mut invocation::HandleEvent<'a>,
         name: &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
         Box::pin(async move {
-            let c = inv.client();
-            let fut = wait_channel_wait(c.as_ref(), inv.owning_client(), name).unwrap();
+            let c = execution_client.upgrade();
+            let fut = wait_channel_wait(c.as_ref(), cmd_ctx.client.clone(), name).unwrap();
             drop(c);
             if let Some(fut) = fut {
-                inv.suspend(cmd_ref);
+                on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
                 fut.await;
             }
             ExecOutcome::ok()
         })
     }
 
-    fn lock_fn<'a, 'ctx>(
-        cmd_ref: &'a cmd,
-        inv: &'a mut Invocation<'ctx>,
+    fn lock_fn<'a>(
+        cmd_ctx: &'a mut tiri_core::actions::Context,
+        execution_client: &'a mut tiri_core::shared::client::ClientWeak,
+        on_event: &'a mut invocation::HandleEvent<'a>,
         name: &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
         Box::pin(async move {
-            let c = inv.client();
-            let fut = wait_channel_lock(c.as_ref(), inv.owning_client(), name).unwrap();
+            let c = execution_client.upgrade();
+            let fut = wait_channel_lock(c.as_ref(), cmd_ctx.client.clone(), name).unwrap();
             drop(c);
             if let Some(fut) = fut {
-                inv.suspend(cmd_ref);
+                on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
                 fut.await;
             }
             ExecOutcome::ok()
         })
     }
 
-    fn unlock_fn<'a, 'ctx>(
-        _cmd_ref: &'a cmd,
-        _inv: &'a mut Invocation<'ctx>,
+    fn unlock_fn<'a>(
+        _: &'a mut tiri_core::actions::Context,
+        _: &'a mut tiri_core::shared::client::ClientWeak,
+        _: &'a mut invocation::HandleEvent<'a>,
         name: &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
         Box::pin(async move {
@@ -285,9 +296,10 @@ pub mod wait_for_tests {
         })
     }
 
-    fn signal_fn<'a, 'ctx>(
-        _cmd_ref: &'a cmd,
-        _inv: &'a mut Invocation<'ctx>,
+    fn signal_fn<'a>(
+        _: &'a mut tiri_core::actions::Context,
+        _: &'a mut tiri_core::shared::client::ClientWeak,
+        _: &'a mut invocation::HandleEvent<'a>,
         name: &'a CStr,
     ) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
         Box::pin(async move {
@@ -358,7 +370,9 @@ pub mod wait_for_tests {
         let reentered = Rc::new(std::cell::OnceCell::new());
         let (owner, cell) = (owner.clone(), reentered.clone());
         let (waiter, resumed) = waiter_on_wake(move || {
-            let item = spawn_invocation(Some(&owner), move |cmd_ref, inv| exec(cmd_ref, inv, name));
+            let item = spawn_invocation(Some(&owner), move |_, ctx, client, _, _, _, on_event| {
+                exec(ctx, client, on_event, name)
+            });
             assert!(cell.set(item).is_ok());
         });
         (waiter, resumed, reentered)
@@ -553,8 +567,11 @@ pub mod wait_for_tests {
         let args = tiri_core::arguments::args_parse(&cmd_wait_for_entry.args, &values).unwrap();
         let item = spawn_invocation(
             Some(owner),
-            move |cmd_ref: &cmd, inv: &mut Invocation<'_>| -> Pin<Box<dyn Future<Output = ExecOutcome> + '_>> {
-                Box::pin(async move { cmd_wait_for_event(cmd_ref, inv, name, &args).await })
+            move |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
+                Box::pin(async move {
+                    cmd_wait_for_event(cmd_ref, cmd_ctx, execution_client, on_event, name, &args)
+                        .await
+                })
             },
         );
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
@@ -572,7 +589,7 @@ pub mod wait_for_tests {
     fn append_flag(owner: &ClientRef) -> Rc<std::cell::Cell<bool>> {
         let ran = Rc::new(std::cell::Cell::new(false));
         let flag = ran.clone();
-        spawn_invocation(Some(owner), move |_, _| {
+        spawn_invocation(Some(owner), move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 flag.set(true);
                 ExecOutcome::ok()

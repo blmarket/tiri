@@ -1,10 +1,8 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::ExecOutcome;
+use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::{CStr, CString};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{
     args_create, args_has, args_parse, args_set_flag, args_set_string, args_string,
 };
@@ -33,16 +31,12 @@ pub static cmd_find_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_find_window_exec),
+        exec: Some(|cmd, _, _, _, target, _, _| Box::pin(cmd_find_window_exec(cmd, target))),
     }
 };
-fn cmd_find_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_find_window_exec(self_0: &cmd, command_target: &Target) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let wp = target.pane_handle();
     let mut s: &CStr = args_string(args, 0 as u_int).expect("argument is present");
     let mut suffix: &CStr = c"";
@@ -83,7 +77,6 @@ fn cmd_find_window_exec<'a, 'ctx>(
     );
     drop(new_args);
     ExecOutcome::ok()
-})
 }
 
 fn append_find_window_c_match(out: &mut Vec<u8>, suffix: &[u8], pattern: &[u8]) {

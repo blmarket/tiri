@@ -1,17 +1,18 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::find::TargetLookup as _;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::options::options_get_number;
 use tiri_core::resize::recalculate_sizes;
 use tiri_core::server_fn::{server_link_window, server_status_session, server_unlink_window};
+use tiri_core::shared::client::ClientWeak;
 
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION, CMD_FIND_WINDOW};
-use crate::shared::command::{CMD_FIND_QUIET, CMD_FIND_WINDOW_INDEX};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_FIND_PANE, CMD_FIND_QUIET, CMD_FIND_SESSION, CMD_FIND_WINDOW, CMD_FIND_WINDOW_INDEX, cmd,
+    cmd_entry, cmd_entry_flag,
+};
 use tiri_core::session::Session;
 use tiri_core::shared::abi::u_char;
 use tiri_core::shared::session::SessionRef;
@@ -40,7 +41,9 @@ pub static cmd_move_window_entry: cmd_entry = {
             flags: 0,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_move_window_exec),
+        exec: Some(|cmd, ctx, client, source, _, _, _| {
+            Box::pin(cmd_move_window_exec(cmd, ctx, client, source))
+        }),
     }
 };
 pub static cmd_link_window_entry: cmd_entry = {
@@ -65,16 +68,19 @@ pub static cmd_link_window_entry: cmd_entry = {
             flags: 0,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_move_window_exec),
+        exec: Some(|cmd, ctx, client, source, _, _, _| {
+            Box::pin(cmd_move_window_exec(cmd, ctx, client, source))
+        }),
     }
 };
-fn cmd_move_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_move_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let source = inv.source().clone();
+    let source = source_target.clone();
     let mut target: cmd_find_state = cmd_find_state {
         flags: 0,
         s: Default::default(),
@@ -93,7 +99,7 @@ fn cmd_move_window_exec<'a, 'ctx>(
     let mut sflag: ::core::ffi::c_int = 0;
     let mut before: ::core::ffi::c_int = 0;
     if args_has(args, 'r' as i32 as u_char) != 0 {
-        if target.find_target(Some(&*inv), tflag, CMD_FIND_SESSION, CMD_FIND_QUIET)
+        if target.find_target(self_0, cmd_ctx, execution_client, tflag, CMD_FIND_SESSION, CMD_FIND_QUIET)
             != 0 as ::core::ffi::c_int
         {
             return ExecOutcome::err();
@@ -106,7 +112,10 @@ fn cmd_move_window_exec<'a, 'ctx>(
         server_status_session(&target.session_handle().expect("live session"));
         return ExecOutcome::ok();
     }
-    if target.find_target(Some(&*inv),
+    if target.find_target(
+        self_0,
+        cmd_ctx,
+        execution_client,
         tflag,
         CMD_FIND_WINDOW,
         CMD_FIND_WINDOW_INDEX,
@@ -146,7 +155,7 @@ fn cmd_move_window_exec<'a, 'ctx>(
         kflag,
         (dflag == 0) as ::core::ffi::c_int,
     ) {
-        inv.error( |out| write_cstr(out, &*cause));
+        invocation::error(self_0, execution_client, |out| write_cstr(out, &*cause));
         return ExecOutcome::err();
     }
     if std::ptr::eq(cmd_get_entry(self_0), &cmd_move_window_entry) {
@@ -162,5 +171,4 @@ fn cmd_move_window_exec<'a, 'ctx>(
     }
     recalculate_sizes();
     ExecOutcome::ok()
-})
 }

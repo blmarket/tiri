@@ -1,11 +1,7 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::parse::{cmd_parse_from_arguments, cmd_parse_from_string};
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
 use tiri_core::arguments::{
     ARGS_PARSE_COMMANDS_OR_STRING, ArgsParseError, args, args_count, args_get, args_has,
@@ -15,6 +11,7 @@ use tiri_core::bindings::key_bindings_add;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::key_string::key_string_parse_cstr;
 use tiri_core::shared::abi::{u_char, u_int};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::key::{KEYC_NONE, KEYC_UNKNOWN, key_code};
 pub static cmd_bind_key_entry: cmd_entry = {
     cmd_entry {
@@ -38,17 +35,13 @@ pub static cmd_bind_key_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_bind_key_exec),
+        exec: Some(|cmd, _, client, _, _, _, _| Box::pin(cmd_bind_key_exec(cmd, client))),
     }
 };
 fn cmd_bind_key_args_parse(_args: &args, _idx: u_int) -> Result<args_parse_type, ArgsParseError> {
     Ok(ARGS_PARSE_COMMANDS_OR_STRING)
 }
-fn cmd_bind_key_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_bind_key_exec(self_0: &cmd, execution_client: &ClientWeak) -> ExecOutcome {
     let pr;
     let args = cmd_get_args(self_0);
     let mut key: key_code = 0;
@@ -61,7 +54,7 @@ fn cmd_bind_key_exec<'a, 'ctx>(
     if key == KEYC_NONE as ::core::ffi::c_ulong as key_code
         || key == KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"unknown key: ")?;
             write_cstr(out, args_string(args, 0 as u_int))
         });
@@ -100,11 +93,12 @@ fn cmd_bind_key_exec<'a, 'ctx>(
     let commands = match pr {
         Ok(commands) => commands,
         Err(error) => {
-            inv.error( |out| write_cstr(out, error.as_c_str()));
+            invocation::error(self_0, execution_client, |out| {
+                write_cstr(out, error.as_c_str())
+            });
             return ExecOutcome::err();
         }
     };
     key_bindings_add(tablename, key, note, repeat, Some(commands));
     ExecOutcome::ok()
-})
 }

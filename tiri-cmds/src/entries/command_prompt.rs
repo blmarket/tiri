@@ -3,16 +3,14 @@ use crate::arguments::{
     args_make_commands_prepare,
 };
 use crate::cmd::cmd_get_args;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use crate::shared::command::CMD_CLIENT_TFLAG;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, cmd_list};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag, cmd_list,
+};
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
-use std::future::Future;
-use std::pin::Pin;
 use std::rc::{Rc, Weak};
-use tiri_core::actions::Context;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     ARGS_PARSE_COMMANDS_OR_STRING, ArgsParseError, args, args_count, args_get, args_has,
     args_parse, args_parse_type,
@@ -22,14 +20,12 @@ use tiri_core::prompt::prompt_type;
 use tiri_core::reactor::enqueue;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::pane::window_pane;
 use tiri_core::shared::prompt::{
     PROMPT_BSPACE_EXIT, PROMPT_CLOSE, PROMPT_CONTINUE, PROMPT_INCREMENTAL, PROMPT_ISPANE,
-    PROMPT_KEY, PROMPT_NOFREEZE, PROMPT_NUMERIC, PROMPT_SINGLE,
-};
-use tiri_core::shared::prompt::{
-    PROMPT_KEY_CLOSE, PROMPT_KEY_MOVE, PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID,
+    PROMPT_KEY, PROMPT_KEY_CLOSE, PROMPT_KEY_MOVE, PROMPT_NOFREEZE, PROMPT_NUMERIC, PROMPT_SINGLE,
+    PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID,
 };
 use tiri_core::status::{status_prompt_set, status_prompt_update};
 use tiri_core::text::action_helpers::append_argv as cmd_append_argv;
@@ -93,7 +89,9 @@ pub static cmd_command_prompt_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_CLIENT_TFLAG,
-        exec: Some(cmd_command_prompt_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_command_prompt_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 
@@ -104,133 +102,144 @@ fn cmd_command_prompt_args_parse(
     Ok(ARGS_PARSE_COMMANDS_OR_STRING)
 }
 
-fn cmd_command_prompt_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let args = cmd_get_args(self_0);
-        let tc_owner = inv.target_client();
-        let mut prompt_bytes = Vec::<u8>::new();
-        let wp = inv.target().pane_handle();
-        let count: u_int = args_count(args);
-        let mut wait: ::core::ffi::c_int =
-            (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
-        let mut space: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-        let pane: ::core::ffi::c_int = args_has(args, 'P' as i32 as u_char);
-        if pane != 0 {
-            if wp.is_none() || wp.as_ref().is_some_and(|pane| pane.has_prompt()) {
-                return ExecOutcome::ok();
-            }
-        } else if tc_owner
-            .as_ref()
-            .expect("live client")
-            .prompt_observer()
-            .is_alive()
+async fn cmd_command_prompt_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let args = cmd_get_args(self_0);
+    let tc_owner = target_client.upgrade();
+    let mut prompt_bytes = Vec::<u8>::new();
+    let wp = command_target.pane_handle();
+    let count: u_int = args_count(args);
+    let mut wait: ::core::ffi::c_int =
+        (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
+    let mut space: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+    let pane: ::core::ffi::c_int = args_has(args, 'P' as i32 as u_char);
+    if pane != 0 {
+        if wp.is_none() || wp.as_ref().is_some_and(|pane| pane.has_prompt()) {
+            return ExecOutcome::ok();
+        }
+    } else if tc_owner
+        .as_ref()
+        .expect("live client")
+        .prompt_observer()
+        .is_alive()
+    {
+        return ExecOutcome::ok();
+    }
+    if args_has(args, 'i' as i32 as u_char) != 0 {
+        wait = 0 as ::core::ffi::c_int;
+    }
+    let prompt_pane = if pane != 0 {
+        wp.as_ref().map(Rc::downgrade)
+    } else {
+        None
+    };
+    let state = args_make_commands_prepare(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        command_target,
+        target_client,
+        0,
+        Some(c"%1"),
+        wait,
+        args_has(args, b'F'),
+    );
+    let literal = args_has(args, 'l' as i32 as u_char) != 0;
+    if let Some(s) = args_get(args, 'p' as i32 as u_char) {
+        prompt_bytes.extend_from_slice(s.to_bytes());
+    } else if count != 0 as u_int {
+        let command = args_make_commands_get_command_cstring(&state);
+        prompt_bytes.push(b'(');
+        prompt_bytes.extend_from_slice(command.as_bytes());
+        prompt_bytes.push(b')');
+    } else {
+        prompt_bytes.push(b':');
+        space = 0;
+    }
+    let input_bytes = args_get(args, 'I' as i32 as u_char).map(CStr::to_bytes);
+    let prompts = cmd_command_prompt_rows(&prompt_bytes, input_bytes, literal, space != 0);
+    let prompt_type = if let Some(type_0) = args_get(args, 'T' as i32 as u_char) {
+        let kind = prompt_type(type_0);
+        if kind as ::core::ffi::c_uint
+            == PROMPT_TYPE_INVALID as ::core::ffi::c_int as ::core::ffi::c_uint
         {
-            return ExecOutcome::ok();
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"unknown type: ")?;
+                write_cstr(out, type_0)
+            });
+            return ExecOutcome::err();
         }
-        if args_has(args, 'i' as i32 as u_char) != 0 {
-            wait = 0 as ::core::ffi::c_int;
-        }
-        let prompt_pane = if pane != 0 {
-            wp.as_ref().map(Rc::downgrade)
-        } else {
-            None
-        };
-        let state =
-            args_make_commands_prepare(self_0, inv, 0, Some(c"%1"), wait, args_has(args, b'F'));
-        let literal = args_has(args, 'l' as i32 as u_char) != 0;
-        if let Some(s) = args_get(args, 'p' as i32 as u_char) {
-            prompt_bytes.extend_from_slice(s.to_bytes());
-        } else if count != 0 as u_int {
-            let command = args_make_commands_get_command_cstring(&state);
-            prompt_bytes.push(b'(');
-            prompt_bytes.extend_from_slice(command.as_bytes());
-            prompt_bytes.push(b')');
-        } else {
-            prompt_bytes.push(b':');
-            space = 0;
-        }
-        let input_bytes = args_get(args, 'I' as i32 as u_char).map(CStr::to_bytes);
-        let prompts = cmd_command_prompt_rows(&prompt_bytes, input_bytes, literal, space != 0);
-        let prompt_type = if let Some(type_0) = args_get(args, 'T' as i32 as u_char) {
-            let kind = prompt_type(type_0);
-            if kind as ::core::ffi::c_uint
-                == PROMPT_TYPE_INVALID as ::core::ffi::c_int as ::core::ffi::c_uint
-            {
-                inv.error(|out| {
-                    out.write_all(b"unknown type: ")?;
-                    write_cstr(out, type_0)
-                });
-                return ExecOutcome::err();
-            }
-            kind
-        } else {
-            PROMPT_TYPE_COMMAND
-        };
-        let mut flags = 0;
-        if args_has(args, '1' as i32 as u_char) != 0 {
-            flags |= PROMPT_SINGLE;
-        } else if args_has(args, 'N' as i32 as u_char) != 0 {
-            flags |= PROMPT_NUMERIC;
-        } else if args_has(args, 'i' as i32 as u_char) != 0 {
-            flags |= PROMPT_INCREMENTAL;
-        } else if args_has(args, 'k' as i32 as u_char) != 0 {
-            flags |= PROMPT_KEY;
-        } else if args_has(args, 'e' as i32 as u_char) != 0 {
-            flags |= PROMPT_BSPACE_EXIT;
-        }
-        if args_has(args, 'C' as i32 as u_char) != 0 {
-            flags |= PROMPT_NOFREEZE;
-        }
-        if pane != 0 {
-            flags |= PROMPT_ISPANE;
-        }
-        let (prompt, input) = (prompts[0].prompt.clone(), prompts[0].input.clone());
-        let (resume, answered) = if wait != 0 {
-            let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
-        let target = inv.target().clone();
-        let inputcb = cmd_command_prompt_callback(state, prompts, flags, prompt_pane, resume);
-        if pane != 0 {
-            wp.as_ref().expect("prompt target pane").set_prompt(
-                tc_owner.as_ref(),
-                Some(&target),
-                &prompt,
-                input.as_deref(),
-                inputcb,
-                None,
-                flags,
-                prompt_type,
-            );
-        } else {
-            status_prompt_set(
-                tc_owner.as_ref().expect("live client"),
-                Some(&target),
-                &prompt,
-                input.as_deref(),
-                inputcb,
-                None,
-                flags,
-                prompt_type,
-            );
-        }
-        drop(wp);
-        drop(tc_owner);
-        drop(target);
-        let Some(answered) = answered else {
-            return ExecOutcome::ok();
-        };
-        inv.suspend(self_0);
-        let Some(cmdlist) = answered.await else {
-            return ExecOutcome::ok();
-        };
-        ExecOutcome::commands(cmdlist)
-    })
+        kind
+    } else {
+        PROMPT_TYPE_COMMAND
+    };
+    let mut flags = 0;
+    if args_has(args, '1' as i32 as u_char) != 0 {
+        flags |= PROMPT_SINGLE;
+    } else if args_has(args, 'N' as i32 as u_char) != 0 {
+        flags |= PROMPT_NUMERIC;
+    } else if args_has(args, 'i' as i32 as u_char) != 0 {
+        flags |= PROMPT_INCREMENTAL;
+    } else if args_has(args, 'k' as i32 as u_char) != 0 {
+        flags |= PROMPT_KEY;
+    } else if args_has(args, 'e' as i32 as u_char) != 0 {
+        flags |= PROMPT_BSPACE_EXIT;
+    }
+    if args_has(args, 'C' as i32 as u_char) != 0 {
+        flags |= PROMPT_NOFREEZE;
+    }
+    if pane != 0 {
+        flags |= PROMPT_ISPANE;
+    }
+    let (prompt, input) = (prompts[0].prompt.clone(), prompts[0].input.clone());
+    let (resume, answered) = if wait != 0 {
+        let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
+    let target = command_target.clone();
+    let inputcb = cmd_command_prompt_callback(state, prompts, flags, prompt_pane, resume);
+    if pane != 0 {
+        wp.as_ref().expect("prompt target pane").set_prompt(
+            tc_owner.as_ref(),
+            Some(&target),
+            &prompt,
+            input.as_deref(),
+            inputcb,
+            None,
+            flags,
+            prompt_type,
+        );
+    } else {
+        status_prompt_set(
+            tc_owner.as_ref().expect("live client"),
+            Some(&target),
+            &prompt,
+            input.as_deref(),
+            inputcb,
+            None,
+            flags,
+            prompt_type,
+        );
+    }
+    drop(wp);
+    drop(tc_owner);
+    drop(target);
+    let Some(answered) = answered else {
+        return ExecOutcome::ok();
+    };
+    on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
+    let Some(cmdlist) = answered.await else {
+        return ExecOutcome::ok();
+    };
+    ExecOutcome::commands(cmdlist)
 }
 
 fn cmd_command_prompt_callback(

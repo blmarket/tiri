@@ -1,16 +1,15 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
 use std::ffi::CStr;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::format::{format_create, format_defaults, format_expand_cstring, format_true};
 use tiri_core::resize::recalculate_sizes;
 use tiri_core::server_fn::{server_kill_window, server_renumber_all, server_unlink_window};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::winlink::winlink_window;
 
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag};
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{u_char, u_int};
 use tiri_core::shared::format::FORMAT_NONE;
@@ -40,7 +39,9 @@ pub static cmd_kill_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_kill_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, _| {
+            Box::pin(cmd_kill_window_exec(cmd, ctx, client, target))
+        }),
     }
 };
 pub static cmd_unlink_window_entry: cmd_entry = {
@@ -65,21 +66,26 @@ pub static cmd_unlink_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_kill_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, _| {
+            Box::pin(cmd_kill_window_exec(cmd, ctx, client, target))
+        }),
     }
 };
-fn cmd_kill_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_kill_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut filter: Option<&CStr> = args_get(args, 'f' as i32 as u_char);
     if filter.is_some() && args_has(args, 'a' as i32 as u_char) == 0 {
-        inv.error( |out| out.write_all(b"-f only valid with -a"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"-f only valid with -a")
+        });
         return ExecOutcome::err();
     }
     if std::ptr::eq(cmd_get_entry(self_0), &cmd_unlink_window_entry) {
@@ -90,7 +96,7 @@ fn cmd_kill_window_exec<'a, 'ctx>(
             ) as i32)
                 == 0
         {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"window only linked to one session")
             });
             return ExecOutcome::err();
@@ -100,17 +106,22 @@ fn cmd_kill_window_exec<'a, 'ctx>(
         return ExecOutcome::ok();
     }
     if args_has(args, 'a' as i32 as u_char) != 0 {
-        return cmd_kill_window_all(inv, filter);
+        return cmd_kill_window_all(self_0, cmd_ctx, execution_client, command_target, filter);
     }
     server_kill_window(
         winlink_window(&wl).expect("winlink window"),
         1 as ::core::ffi::c_int,
     );
     ExecOutcome::ok()
-})
 }
-fn cmd_kill_window_all(inv: &Invocation<'_>, filter: Option<&CStr>) -> ExecOutcome {
-    let target = inv.target().clone();
+fn cmd_kill_window_all(
+    command_ref: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    filter: Option<&CStr>,
+) -> ExecOutcome {
+    let target = command_target.clone();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
     let mut loop_0: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
@@ -132,7 +143,9 @@ fn cmd_kill_window_all(inv: &Invocation<'_>, filter: Option<&CStr>) -> ExecOutco
                 winlink_window(&loop_0).as_ref(),
                 winlink_window(&wl).as_ref(),
             ) && cmd_kill_window_filter(
-                inv,
+                command_ref,
+                cmd_ctx,
+                execution_client,
                 s.as_ref().expect("live session"),
                 (loop_0).clone(),
                 filter,
@@ -165,7 +178,9 @@ fn cmd_kill_window_all(inv: &Invocation<'_>, filter: Option<&CStr>) -> ExecOutco
         ) {
             found = found.wrapping_add(1);
             if cmd_kill_window_filter(
-                inv,
+                command_ref,
+                cmd_ctx,
+                execution_client,
                 s.as_ref().expect("live session"),
                 (loop_0).clone(),
                 filter,
@@ -186,17 +201,19 @@ fn cmd_kill_window_all(inv: &Invocation<'_>, filter: Option<&CStr>) -> ExecOutco
     ExecOutcome::ok()
 }
 fn cmd_kill_window_filter(
-    inv: &Invocation<'_>,
+    command_ref: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
     s_owner: &SessionRef,
     mut wl: tiri_core::refbox::Weak<winlink>,
     filter: Option<&CStr>,
 ) -> ::core::ffi::c_int {
 
-    let queue_client = inv.client();
+    let queue_client = execution_client.upgrade();
     let Some(filter) = filter else {
         return 1 as ::core::ffi::c_int;
     };
-    let cf = inv.format();
+    let cf = invocation::format(command_ref, cmd_ctx, execution_client);
     let mut ft_owner = format_create(
         queue_client.as_ref(),
         Some(&cf),

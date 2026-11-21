@@ -1,18 +1,15 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
-use crate::shared::command::CMD_FIND_PANE;
 use crate::shared::command::{
-    CMD_AFTERHOOK, CMD_BUFFER_USAGE, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG,
+    CMD_AFTERHOOK, CMD_BUFFER_USAGE, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd,
+    cmd_entry, cmd_entry_flag,
 };
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
 use tiri_core::arguments::{args_count, args_get, args_has, args_parse, args_string};
 use tiri_core::paste::{
     paste_buffer_data, paste_free, paste_get_name, paste_get_top, paste_rename, paste_set_owned,
 };
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::tty::tty_set_selection;
 pub static cmd_set_buffer_entry: cmd_entry = {
     cmd_entry {
@@ -36,7 +33,7 @@ pub static cmd_set_buffer_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_TFLAG | CMD_CLIENT_CANFAIL,
-        exec: Some(cmd_set_buffer_exec),
+        exec: Some(|cmd, _, client, _, _, tc, _| Box::pin(cmd_set_buffer_exec(cmd, client, tc))),
     }
 };
 pub static cmd_delete_buffer_entry: cmd_entry = {
@@ -61,16 +58,16 @@ pub static cmd_delete_buffer_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_set_buffer_exec),
+        exec: Some(|cmd, _, client, _, _, tc, _| Box::pin(cmd_set_buffer_exec(cmd, client, tc))),
     }
 };
-fn cmd_set_buffer_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_set_buffer_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut bufname = args_get(args, b'b').map(CStr::to_owned);
     let mut pb = bufname.as_deref().and_then(paste_get_name);
@@ -79,7 +76,7 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
     if deleting || args_has(args, b'n') != 0 {
         if pb.is_none() {
             if let Some(name) = bufname.as_ref() {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"unknown buffer: ")?;
                     out.write_all(name.as_bytes())
                 });
@@ -88,7 +85,7 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
             pb = paste_get_top(Some(&mut bufname));
         }
         let Some(pb) = pb else {
-            inv.error( |out| out.write_all(b"no buffer"));
+            invocation::error(self_0, execution_client, |out| out.write_all(b"no buffer"));
             return ExecOutcome::err();
         };
         if deleting {
@@ -101,7 +98,7 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
             Some(&mut cause),
         ) != 0
         {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(cause.as_ref().unwrap().as_bytes())
             });
             return ExecOutcome::err();
@@ -109,7 +106,9 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
         return ExecOutcome::ok();
     }
     if args_count(args) != 1 {
-        inv.error( |out| out.write_all(b"no data specified"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"no data specified")
+        });
         return ExecOutcome::err();
     }
     let new_data = args_string(args, 0)
@@ -134,7 +133,7 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
         Some(&mut cause),
     ) != 0
     {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(cause.as_ref().unwrap().as_bytes())
         });
         return ExecOutcome::err();
@@ -143,5 +142,4 @@ fn cmd_set_buffer_exec<'a, 'ctx>(
         tty_set_selection(tc.as_ref().expect("selection client"), c"", selection_data);
     }
     ExecOutcome::ok()
-})
 }

@@ -1,18 +1,16 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
 use tiri_core::arguments::{args_get, args_parse};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::prompt::{prompt_type, prompt_type_string};
 use tiri_core::prompt_history::{prompt_history_clear, prompt_history_get, prompt_history_size};
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::prompt::PROMPT_NTYPES;
-use tiri_core::shared::prompt::{PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID, prompt_type};
+use tiri_core::shared::client::ClientWeak;
+use tiri_core::shared::prompt::{
+    PROMPT_NTYPES, PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID, prompt_type,
+};
 pub static cmd_show_prompt_history_entry: cmd_entry = {
     cmd_entry {
         name: c"show-prompt-history",
@@ -35,7 +33,9 @@ pub static cmd_show_prompt_history_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_prompt_history_exec),
+        exec: Some(|cmd, _, client, _, _, _, _| {
+            Box::pin(cmd_show_prompt_history_exec(cmd, client))
+        }),
     }
 };
 pub static cmd_clear_prompt_history_entry: cmd_entry = {
@@ -60,14 +60,12 @@ pub static cmd_clear_prompt_history_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_prompt_history_exec),
+        exec: Some(|cmd, _, client, _, _, _, _| {
+            Box::pin(cmd_show_prompt_history_exec(cmd, client))
+        }),
     }
 };
-fn cmd_show_prompt_history_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_show_prompt_history_exec(self_0: &cmd, execution_client: &ClientWeak) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let typestr: Option<&CStr> = args_get(args, 'T' as i32 as u_char);
     let mut type_0: prompt_type = PROMPT_TYPE_COMMAND;
@@ -79,7 +77,7 @@ fn cmd_show_prompt_history_exec<'a, 'ctx>(
             if type_0 as ::core::ffi::c_uint
                 == PROMPT_TYPE_INVALID as ::core::ffi::c_int as ::core::ffi::c_uint
             {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"invalid type: ")?;
                     write_cstr(out, typestr)
                 });
@@ -100,7 +98,7 @@ fn cmd_show_prompt_history_exec<'a, 'ctx>(
             t = 0 as u_int;
             while t < PROMPT_NTYPES as u_int {
                 let type_name = prompt_type_string(t as prompt_type);
-                inv.print( |out| {
+                invocation::print(execution_client, |out| {
                     out.write_all(b"History for ")?;
                     out.write_all(type_name.to_bytes())?;
                     out.write_all(b":\n")
@@ -109,13 +107,13 @@ fn cmd_show_prompt_history_exec<'a, 'ctx>(
                 while h < prompt_history_size(t as prompt_type) {
                     let value =
                         prompt_history_get(t as prompt_type, h).expect("existing history entry");
-                    inv.print( |out| {
+                    invocation::print(execution_client, |out| {
                         write!(out, "{}: ", (h.wrapping_add(1 as u_int)) as i32)?;
                         out.write_all(value.to_bytes())
                     });
                     h = h.wrapping_add(1);
                 }
-                inv.print( |out| write_cstr(out, c""));
+                invocation::print(execution_client, |out| write_cstr(out, c""));
                 t = t.wrapping_add(1);
             }
         }
@@ -124,13 +122,13 @@ fn cmd_show_prompt_history_exec<'a, 'ctx>(
             if type_0 as ::core::ffi::c_uint
                 == PROMPT_TYPE_INVALID as ::core::ffi::c_int as ::core::ffi::c_uint
             {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"invalid type: ")?;
                     write_cstr(out, typestr)
                 });
                 return ExecOutcome::err();
             }
-            inv.print( |out| {
+            invocation::print(execution_client, |out| {
                 out.write_all(b"History for ")?;
                 out.write_all(prompt_type_string(type_0).to_bytes())?;
                 out.write_all(b":\n")
@@ -138,15 +136,14 @@ fn cmd_show_prompt_history_exec<'a, 'ctx>(
             h = 0 as u_int;
             while h < prompt_history_size(type_0) {
                 let value = prompt_history_get(type_0, h).expect("existing history entry");
-                inv.print( |out| {
+                invocation::print(execution_client, |out| {
                     write!(out, "{}: ", (h.wrapping_add(1 as u_int)) as i32)?;
                     out.write_all(value.to_bytes())
                 });
                 h = h.wrapping_add(1);
             }
-            inv.print( |out| write_cstr(out, c""));
+            invocation::print(execution_client, |out| write_cstr(out, c""));
         }
     }
     ExecOutcome::ok()
-})
 }

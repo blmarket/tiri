@@ -1,15 +1,13 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::paste::{paste_buffer_data, paste_free, paste_get_name, paste_get_top};
 use tiri_core::shared::abi::u_char;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::window_pane::WindowPane as _;
 pub static cmd_paste_buffer_entry: cmd_entry = {
     cmd_entry {
@@ -33,22 +31,26 @@ pub static cmd_paste_buffer_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_paste_buffer_exec),
+        exec: Some(|cmd, _, client, _, target, _, _| {
+            Box::pin(cmd_paste_buffer_exec(cmd, client, target))
+        }),
     }
 };
-fn cmd_paste_buffer_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_paste_buffer_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let pane_owner = target.pane_handle().expect("paste target pane");
     let pb;
     let mut bufname: Option<&CStr> = None;
     let mut bracket: ::core::ffi::c_int = args_has(args, 'p' as i32 as u_char);
     if !pane_owner.has_tty() || pane_owner.has_exited() {
-        inv.error( |out| out.write_all(b"target pane has exited"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"target pane has exited")
+        });
         return ExecOutcome::err();
     }
     bufname = None;
@@ -58,7 +60,7 @@ fn cmd_paste_buffer_exec<'a, 'ctx>(
     if let Some(bufname) = bufname {
         pb = paste_get_name(bufname);
         if pb.is_none() {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"no buffer ")?;
                 write_cstr(out, bufname)
             });
@@ -86,5 +88,4 @@ fn cmd_paste_buffer_exec<'a, 'ctx>(
         paste_free(&pb);
     }
     ExecOutcome::ok()
-})
 }

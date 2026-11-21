@@ -1,13 +1,11 @@
 use crate::cmd::cmd_get_args;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use crate::shared::command::CMD_FIND_PANE;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::shared::command::{
-    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_CFLAG, CMD_FIND_CANFAIL,
+    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_CFLAG, CMD_FIND_CANFAIL, CMD_FIND_PANE, cmd,
+    cmd_entry, cmd_entry_flag,
 };
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::{CStr, CString};
-use std::future::Future;
-use std::pin::Pin;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     args_count, args_get, args_has, args_parse, args_string, args_strtonum_result,
 };
@@ -16,8 +14,7 @@ use tiri_core::format::{format_create, format_defaults, format_each, format_expa
 use tiri_core::json::{json_parse, json_to_string};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
-use tiri_core::shared::client::CLIENT_CONTROL;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
 use tiri_core::shared::format::{FORMAT_NONE, FORMAT_VERBOSE};
 use tiri_core::shared::limits::UINT_MAX;
 use tiri_core::shared::target::best_client as cmd_find_best_client;
@@ -51,152 +48,162 @@ pub static cmd_display_message_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_CFLAG | CMD_CLIENT_CANFAIL,
-        exec: Some(cmd_display_message_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_display_message_exec(
+                cmd, ctx, client, target, tc, event,
+            ))
+        }),
     }
 };
 
-fn cmd_display_message_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let queue_client = inv.client();
-        let args = cmd_get_args(self_0);
-        let target = inv.target();
-        let tc_owner = inv.target_client();
-        let tc: Option<ClientRef> = tc_owner.clone();
-        let c: Option<ClientRef>;
-        let s = target.session_handle();
-        let wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
-        let wp = target.pane_handle();
-        let mut cause: Option<CString> = None;
-        let mut delay: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-        let flags: ::core::ffi::c_int;
-        let Nflag: ::core::ffi::c_int = args_has(args, 'N' as i32 as u_char);
-        let Cflag: ::core::ffi::c_int = args_has(args, 'C' as i32 as u_char);
-        let count: u_int = args_count(args);
-        if args_has(args, 'I' as i32 as u_char) != 0 && args_has(args, 'j' as i32 as u_char) == 0 {
-            let Some(wp) = wp else {
-                return ExecOutcome::ok();
-            };
-            let input = match wp.start_input(queue_client.as_ref()) {
-                Err(error) => {
-                    inv.error(|out| write_cstr(out, &*error));
-                    return ExecOutcome::err();
-                }
-                Ok(None) => return ExecOutcome::ok(),
-                Ok(Some(input)) => input,
-            };
-            drop(wp);
-            drop(s);
-            drop(tc);
-            drop(tc_owner);
-            drop(queue_client);
-            inv.suspend(self_0);
-            input.await;
+async fn cmd_display_message_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let queue_client = execution_client.upgrade();
+    let args = cmd_get_args(self_0);
+    let target = command_target;
+    let tc_owner = target_client.upgrade();
+    let tc: Option<ClientRef> = tc_owner.clone();
+    let c: Option<ClientRef>;
+    let s = target.session_handle();
+    let wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let wp = target.pane_handle();
+    let mut cause: Option<CString> = None;
+    let mut delay: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
+    let flags: ::core::ffi::c_int;
+    let Nflag: ::core::ffi::c_int = args_has(args, 'N' as i32 as u_char);
+    let Cflag: ::core::ffi::c_int = args_has(args, 'C' as i32 as u_char);
+    let count: u_int = args_count(args);
+    if args_has(args, 'I' as i32 as u_char) != 0 && args_has(args, 'j' as i32 as u_char) == 0 {
+        let Some(wp) = wp else {
             return ExecOutcome::ok();
-        }
-        if args_has(args, 'F' as i32 as u_char) != 0 && count != 0 as u_int {
-            inv.error(|out| out.write_all(b"only one of -F or argument must be given"));
-            return ExecOutcome::err();
-        }
-        if args_has(args, 'd' as i32 as u_char) != 0 {
-            delay = match args_strtonum_result(
-                args,
-                'd' as i32 as u_char,
-                0 as ::core::ffi::c_longlong,
-                UINT_MAX as ::core::ffi::c_longlong,
-            ) {
-                Ok(value) => value as ::core::ffi::c_int,
-                Err(error) => {
-                    inv.error(|out| {
-                        out.write_all(b"delay ")?;
-                        write_cstr(out, error.message())
-                    });
-                    return ExecOutcome::err();
-                }
-            };
-        }
-        let template = if count != 0 as u_int {
-            args_string(args, 0 as u_int)
-        } else {
-            args_get(args, 'F' as i32 as u_char)
         };
-        let template: &CStr = match template {
-            Some(template) => template,
-            None if args_has(args, 'j' as i32 as u_char) != 0 => c"",
-            None => DISPLAY_MESSAGE_TEMPLATE,
-        };
-        if let Some(tc_ref) = tc.as_ref().filter(|tc_ref| {
-            tc_ref.attached_session().ptr_eq(
-                &s.as_ref()
-                    .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
-            )
-        }) {
-            c = Some(tc_ref.clone());
-        } else if let Some(s_ref) = s.as_ref() {
-            c = cmd_find_best_client(s_ref);
-        } else {
-            c = None;
-        }
-        if args_has(args, 'v' as i32 as u_char) != 0 {
-            flags = FORMAT_VERBOSE;
-        } else {
-            flags = 0 as ::core::ffi::c_int;
-        }
-        let cf = inv.format();
-        let mut ft_owner = format_create(queue_client.as_ref(), Some(&cf), FORMAT_NONE, flags);
-        let ft = &mut *ft_owner;
-        format_defaults(ft, c.as_ref(), s.as_ref(), wl, wp.as_ref());
-        if args_has(args, 'a' as i32 as u_char) != 0 && args_has(args, 'j' as i32 as u_char) == 0 {
-            format_each(ft, |key, value| {
-                inv.print(|out| {
-                    write_cstr(out, &*key)?;
-                    out.write_all(b"=")?;
-                    write_cstr(out, &*value)
-                });
-            });
-            drop(ft_owner);
-            return ExecOutcome::ok();
-        }
-        let mut msg = if args_has(args, 'l' as i32 as u_char) != 0 {
-            template.to_owned()
-        } else {
-            format_expand_time_cstring(ft, template)
-        };
-        if args_has(args, 'j' as i32 as u_char) != 0 {
-            let Some(jn) = json_parse(&msg, Some(&mut cause)) else {
-                inv.error(|out| write_cstr(out, cause.as_deref()));
-                drop(msg);
-                drop(ft_owner);
+        let input = match wp.start_input(queue_client.as_ref()) {
+            Err(error) => {
+                invocation::error(self_0, execution_client, |out| write_cstr(out, &*error));
                 return ExecOutcome::err();
-            };
-            msg = json_to_string(&jn);
-        }
-        if inv.client().is_none() {
-            inv.error(|out| write_cstr(out, &*msg));
-        } else if args_has(args, 'p' as i32 as u_char) != 0 {
-            inv.print(|out| write_cstr(out, &*msg));
-        } else if tc
-            .as_ref()
-            .is_some_and(|tc_ref| tc_ref.flags() & CLIENT_CONTROL as uint64_t != 0)
-        {
-            let mut evb = SegmentedBuf::default();
-            evb.extend_from_slice(b"%message ");
-            evb.extend_from_slice(msg.to_bytes());
-            ClientRef::print_to(tc_owner.as_ref(), false, &mut evb);
-        } else if tc.is_some() {
-            status_message_set(
-                tc.as_ref(),
-                delay,
-                0 as ::core::ffi::c_int,
-                Nflag,
-                Cflag,
-                |out| write_cstr(out, &*msg),
-            );
-        }
-        drop(msg);
+            }
+            Ok(None) => return ExecOutcome::ok(),
+            Ok(Some(input)) => input,
+        };
+        drop(wp);
+        drop(s);
+        drop(tc);
+        drop(tc_owner);
+        drop(queue_client);
+        on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
+        input.await;
+        return ExecOutcome::ok();
+    }
+    if args_has(args, 'F' as i32 as u_char) != 0 && count != 0 as u_int {
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"only one of -F or argument must be given")
+        });
+        return ExecOutcome::err();
+    }
+    if args_has(args, 'd' as i32 as u_char) != 0 {
+        delay = match args_strtonum_result(
+            args,
+            'd' as i32 as u_char,
+            0 as ::core::ffi::c_longlong,
+            UINT_MAX as ::core::ffi::c_longlong,
+        ) {
+            Ok(value) => value as ::core::ffi::c_int,
+            Err(error) => {
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"delay ")?;
+                    write_cstr(out, error.message())
+                });
+                return ExecOutcome::err();
+            }
+        };
+    }
+    let template = if count != 0 as u_int {
+        args_string(args, 0 as u_int)
+    } else {
+        args_get(args, 'F' as i32 as u_char)
+    };
+    let template: &CStr = match template {
+        Some(template) => template,
+        None if args_has(args, 'j' as i32 as u_char) != 0 => c"",
+        None => DISPLAY_MESSAGE_TEMPLATE,
+    };
+    if let Some(tc_ref) = tc.as_ref().filter(|tc_ref| {
+        tc_ref.attached_session().ptr_eq(
+            &s.as_ref()
+                .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
+        )
+    }) {
+        c = Some(tc_ref.clone());
+    } else if let Some(s_ref) = s.as_ref() {
+        c = cmd_find_best_client(s_ref);
+    } else {
+        c = None;
+    }
+    if args_has(args, 'v' as i32 as u_char) != 0 {
+        flags = FORMAT_VERBOSE;
+    } else {
+        flags = 0 as ::core::ffi::c_int;
+    }
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
+    let mut ft_owner = format_create(queue_client.as_ref(), Some(&cf), FORMAT_NONE, flags);
+    let ft = &mut *ft_owner;
+    format_defaults(ft, c.as_ref(), s.as_ref(), wl, wp.as_ref());
+    if args_has(args, 'a' as i32 as u_char) != 0 && args_has(args, 'j' as i32 as u_char) == 0 {
+        format_each(ft, |key, value| {
+            invocation::print(execution_client, |out| {
+                write_cstr(out, &*key)?;
+                out.write_all(b"=")?;
+                write_cstr(out, &*value)
+            });
+        });
         drop(ft_owner);
-        ExecOutcome::ok()
-    })
+        return ExecOutcome::ok();
+    }
+    let mut msg = if args_has(args, 'l' as i32 as u_char) != 0 {
+        template.to_owned()
+    } else {
+        format_expand_time_cstring(ft, template)
+    };
+    if args_has(args, 'j' as i32 as u_char) != 0 {
+        let Some(jn) = json_parse(&msg, Some(&mut cause)) else {
+            invocation::error(self_0, execution_client, |out| {
+                write_cstr(out, cause.as_deref())
+            });
+            drop(msg);
+            drop(ft_owner);
+            return ExecOutcome::err();
+        };
+        msg = json_to_string(&jn);
+    }
+    if execution_client.upgrade().is_none() {
+        invocation::error(self_0, execution_client, |out| write_cstr(out, &*msg));
+    } else if args_has(args, 'p' as i32 as u_char) != 0 {
+        invocation::print(execution_client, |out| write_cstr(out, &*msg));
+    } else if tc
+        .as_ref()
+        .is_some_and(|tc_ref| tc_ref.flags() & CLIENT_CONTROL as uint64_t != 0)
+    {
+        let mut evb = SegmentedBuf::default();
+        evb.extend_from_slice(b"%message ");
+        evb.extend_from_slice(msg.to_bytes());
+        ClientRef::print_to(tc_owner.as_ref(), false, &mut evb);
+    } else if tc.is_some() {
+        status_message_set(
+            tc.as_ref(),
+            delay,
+            0 as ::core::ffi::c_int,
+            Nflag,
+            Cflag,
+            |out| write_cstr(out, &*msg),
+        );
+    }
+    drop(msg);
+    drop(ft_owner);
+    ExecOutcome::ok()
 }

@@ -1,17 +1,18 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::resize::recalculate_sizes;
 use tiri_core::server_client::Client as _;
 use tiri_core::server_fn::server_redraw_session;
 use tiri_core::session::Session;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::winlink::{winlink_index, winlink_window};
 
-use crate::shared::command::CMD_TARGET_SESSION_USAGE;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_FIND_PANE, CMD_FIND_SESSION, CMD_FIND_WINDOW, CMD_TARGET_SESSION_USAGE, cmd, cmd_entry,
+    cmd_entry_flag,
+};
 use tiri_core::shared::abi::u_char;
 use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::session::SessionRef;
@@ -40,7 +41,9 @@ pub static cmd_select_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_select_window_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
 pub static cmd_next_window_entry: cmd_entry = {
@@ -65,7 +68,9 @@ pub static cmd_next_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_select_window_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
 pub static cmd_previous_window_entry: cmd_entry = {
@@ -90,7 +95,9 @@ pub static cmd_previous_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_select_window_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
 pub static cmd_last_window_entry: cmd_entry = {
@@ -115,18 +122,22 @@ pub static cmd_last_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, event| {
+            Box::pin(cmd_select_window_exec(cmd, ctx, client, target, event))
+        }),
     }
 };
-fn cmd_select_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_select_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let c_owner = inv.client();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut next: ::core::ffi::c_int = 0;
@@ -152,44 +163,56 @@ fn cmd_select_window_exec<'a, 'ctx>(
             if (s.as_ref().expect("live session")).select_adjacent_window(false, (activity) != 0)
                 != 0 as ::core::ffi::c_int
             {
-                inv.error( |out| out.write_all(b"no next window"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"no next window")
+                });
                 return ExecOutcome::err();
             }
         } else if previous != 0 {
             if (s.as_ref().expect("live session")).select_adjacent_window(true, (activity) != 0)
                 != 0 as ::core::ffi::c_int
             {
-                inv.error( |out| out.write_all(b"no previous window"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"no previous window")
+                });
                 return ExecOutcome::err();
             }
         } else if (s.as_ref().expect("live session")).select_last_window()
             != 0 as ::core::ffi::c_int
         {
-            inv.error( |out| out.write_all(b"no last window"));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"no last window")
+            });
             return ExecOutcome::err();
         }
-        inv.context_mut().current = cmd_find_state::from_session(
+        cmd_ctx.current = cmd_find_state::from_session(
             s.as_ref().expect("live session"),
             0 as ::core::ffi::c_int,
         );
         server_redraw_session(s.as_ref().expect("live session"));
         {
-            let hook_target = inv.context().current.clone();
-            inv.insert_hook(Some(&hook_target), self_0, |out| out.write_all(b"after-select-window"));
+            let hook_target = cmd_ctx.current.clone();
+            on_event(
+                cmd_ctx,
+                execution_client,
+                invocation::CommandEvent::Hook(&hook_target, c"after-select-window"),
+            );
         }
     } else {
         if args_has(args, 'T' as i32 as u_char) != 0
             && wl == s.as_ref().expect("live session").current_winlink()
         {
             if (s.as_ref().expect("live session")).select_last_window() != 0 as ::core::ffi::c_int {
-                inv.error( |out| out.write_all(b"no last window"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"no last window")
+                });
                 return ExecOutcome::err();
             }
             if tiri_core::shared::rc::same(
-                inv.context().current.session_handle().as_ref(),
+                cmd_ctx.current.session_handle().as_ref(),
                 s.as_ref(),
             ) {
-                inv.context_mut().current = cmd_find_state::from_session(
+                cmd_ctx.current = cmd_find_state::from_session(
                     s.as_ref().expect("live session"),
                     0 as ::core::ffi::c_int,
                 );
@@ -198,15 +221,19 @@ fn cmd_select_window_exec<'a, 'ctx>(
         } else if (s.as_ref().expect("live session")).select_index(winlink_index(&wl))
             == 0 as ::core::ffi::c_int
         {
-            inv.context_mut().current = cmd_find_state::from_session(
+            cmd_ctx.current = cmd_find_state::from_session(
                 s.as_ref().expect("live session"),
                 0 as ::core::ffi::c_int,
             );
             server_redraw_session(s.as_ref().expect("live session"));
         }
         {
-            let hook_target = inv.context().current.clone();
-            inv.insert_hook(Some(&hook_target), self_0, |out| out.write_all(b"after-select-window"));
+            let hook_target = cmd_ctx.current.clone();
+            on_event(
+                cmd_ctx,
+                execution_client,
+                invocation::CommandEvent::Hook(&hook_target, c"after-select-window"),
+            );
         }
     }
     if !c.is_none()
@@ -223,5 +250,4 @@ fn cmd_select_window_exec<'a, 'ctx>(
     }
     recalculate_sizes();
     ExecOutcome::ok()
-})
 }

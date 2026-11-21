@@ -1,18 +1,19 @@
 use crate::cmd::cmd_get_args;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd, cmd_entry,
+    cmd_entry_flag,
+};
 use std::ffi::{CStr, CString};
 use std::future::Future;
-use std::pin::Pin;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse, args_string};
 use tiri_core::file::{FileOutcome, file_read_with_completion};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::paste::paste_set_owned;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::u_int;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::errno::ErrorText;
 use tiri_core::tty::tty_set_selection;
 
@@ -38,7 +39,9 @@ pub static cmd_load_buffer_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_TFLAG | CMD_CLIENT_CANFAIL,
-        exec: Some(cmd_load_buffer_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_load_buffer_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 
@@ -73,41 +76,54 @@ fn cmd_load_buffer_done(
     Ok(())
 }
 
-async fn cmd_load_buffer_wait<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
+async fn cmd_load_buffer_wait(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
     done: impl Future<Output = Option<Result<(), CString>>>,
 ) -> ExecOutcome {
-    inv.suspend(self_0);
+    on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
     let Some(outcome) = done.await else {
         return std::future::pending().await;
     };
     if let Err(error) = outcome {
-        inv.error(|out| write_cstr(out, error.as_c_str()));
+        invocation::error(self_0, execution_client, |out| {
+            write_cstr(out, error.as_c_str())
+        });
     }
     ExecOutcome::ok()
 }
 
-fn cmd_load_buffer_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let queue_client = inv.client();
-        let args = cmd_get_args(self_0);
-        let name = args_get(args, b'b').map(CStr::to_owned);
-        let clipboard_client = if args_has(args, b'w') != 0 {
-            inv.target_client()
-        } else {
-            None
-        };
-        let path = inv.format_single(args_string(args, 0 as u_int).unwrap_or(c""));
-        let wait = file_read_with_completion(queue_client.as_ref(), &path, move |outcome| {
-            cmd_load_buffer_done(name.as_deref(), clipboard_client.as_ref(), outcome)
-        });
-        drop(queue_client);
-        cmd_load_buffer_wait(self_0, inv, wait).await
-    })
+async fn cmd_load_buffer_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let queue_client = execution_client.upgrade();
+    let args = cmd_get_args(self_0);
+    let name = args_get(args, b'b').map(CStr::to_owned);
+    let clipboard_client = if args_has(args, b'w') != 0 {
+        target_client.upgrade()
+    } else {
+        None
+    };
+    let path = invocation::format_single(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+        args_string(args, 0 as u_int).unwrap_or(c""),
+    );
+    let wait = file_read_with_completion(queue_client.as_ref(), &path, move |outcome| {
+        cmd_load_buffer_done(name.as_deref(), clipboard_client.as_ref(), outcome)
+    });
+    drop(queue_client);
+    cmd_load_buffer_wait(self_0, cmd_ctx, execution_client, on_event, wait).await
 }
 
 #[cfg(feature = "test-support")]
@@ -134,8 +150,8 @@ pub mod load_buffer_tests {
         owner: &ClientRef,
         done: impl std::future::Future<Output = Option<Result<(), CString>>> + 'static,
     ) -> Weak<()> {
-        let head = spawn_invocation(Some(owner), move |cmd_ref, inv| {
-            Box::pin(cmd_load_buffer_wait(cmd_ref, inv, done))
+        let head = spawn_invocation(Some(owner), move |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
+            Box::pin(cmd_load_buffer_wait(cmd_ref, cmd_ctx, execution_client, on_event, done))
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         head

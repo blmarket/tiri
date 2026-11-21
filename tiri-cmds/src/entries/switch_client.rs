@@ -1,34 +1,31 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
 use crate::cmd::find::TargetLookup as _;
+use crate::cmd::invocation::{self, ExecOutcome};
+use tiri_core::actions::Context;
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::bindings::key_bindings_get_table;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::server_fn::server_redraw_window;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::tiri_sys::user_id;
 use tiri_core::window::Window as _;
 use tiri_core::window_pane::WindowPane as _;
 use tiri_core::winlink::winlink_window;
 
 use crate::shared::command::{
-    CMD_CLIENT_CFLAG, CMD_FIND_PREFER_UNATTACHED, CMD_READONLY, CMDQ_STATE_REPEAT,
+    CMD_CLIENT_CFLAG, CMD_FIND_PANE, CMD_FIND_PREFER_UNATTACHED, CMD_FIND_SESSION, CMD_READONLY,
+    CMDQ_STATE_REPEAT, cmd, cmd_entry, cmd_entry_flag, cmd_find_type,
 };
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION, cmd_find_type};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
-use tiri_core::shared::abi::uid_t;
-use tiri_core::shared::abi::{u_char, uint64_t};
-use tiri_core::shared::client::ClientRef;
-use tiri_core::shared::client::{CLIENT_IGNORESIZE, CLIENT_READONLY};
+use tiri_core::shared::abi::{u_char, uid_t, uint64_t};
+use tiri_core::shared::client::{CLIENT_IGNORESIZE, CLIENT_READONLY, ClientRef};
 use tiri_core::shared::session::SessionRef;
-use tiri_core::shared::sort::sort_criteria;
-use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END};
+use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END, sort_criteria};
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::window::winlink;
 use tiri_core::sort::sort_order_from_string;
 
-use tiri_core::{server_client::Client, session::Session};
+use tiri_core::server_client::Client;
+use tiri_core::session::Session;
 pub static cmd_switch_client_entry: cmd_entry = {
     cmd_entry {
         name: c"switch-client",
@@ -51,14 +48,17 @@ pub static cmd_switch_client_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_READONLY | CMD_CLIENT_CFLAG,
-        exec: Some(cmd_switch_client_exec),
+        exec: Some(|cmd, ctx, client, _, _, tc, _| {
+            Box::pin(cmd_switch_client_exec(cmd, ctx, client, tc))
+        }),
     }
 };
-fn cmd_switch_client_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_switch_client_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let mut target: cmd_find_state = cmd_find_state {
         flags: 0,
@@ -71,9 +71,9 @@ fn cmd_switch_client_exec<'a, 'ctx>(
     let tflag = args_get(args, 't' as i32 as u_char);
     let mut type_0: cmd_find_type = CMD_FIND_PANE;
     let mut flags: ::core::ffi::c_int = 0;
-    let c_owner = inv.client();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut selected_session;
     let mut s: Option<SessionRef> = None;
@@ -98,7 +98,9 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         type_0 = CMD_FIND_SESSION;
         flags = CMD_FIND_PREFER_UNATTACHED;
     }
-    if target.find_target(Some(&*inv), tflag, type_0, flags) != 0 as ::core::ffi::c_int {
+    if target.find_target(self_0, cmd_ctx, execution_client, tflag, type_0, flags)
+        != 0 as ::core::ffi::c_int
+    {
         return ExecOutcome::err();
     }
     selected_session = target.session_handle();
@@ -109,7 +111,9 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         if tc.as_ref().expect("live client").flags() & CLIENT_READONLY as uint64_t != 0 {
             uid = c.as_ref().expect("live client").peer_uid();
             if uid != user_id() {
-                inv.error( |out| out.write_all(b"client is read-only"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"client is read-only")
+                });
                 return ExecOutcome::err();
             }
         }
@@ -125,7 +129,7 @@ fn cmd_switch_client_exec<'a, 'ctx>(
     }
     if let Some(tablename) = args_get(args, 'T' as i32 as u_char) {
         let Some(table) = key_bindings_get_table(tablename, 0) else {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"table ")?;
                 write_cstr(out, tablename)?;
                 out.write_all(b" doesn't exist")
@@ -140,7 +144,9 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         == SORT_END as ::core::ffi::c_int as ::core::ffi::c_uint
         && args_has(args, 'O' as i32 as u_char) != 0
     {
-        inv.error( |out| out.write_all(b"invalid sort order"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"invalid sort order")
+        });
         return ExecOutcome::err();
     }
     sort_crit.reversed = args_has(args, 'r' as i32 as u_char);
@@ -154,7 +160,9 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         .and_then(|session| session.adjacent_session(&sort_crit, false));
         s = selected_session.clone();
         if s.is_none() {
-            inv.error( |out| out.write_all(b"can't find next session"));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"can't find next session")
+            });
             return ExecOutcome::err();
         }
     } else if args_has(args, 'p' as i32 as u_char) != 0 {
@@ -167,7 +175,7 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         .and_then(|session| session.adjacent_session(&sort_crit, true));
         s = selected_session.clone();
         if s.is_none() {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"can't find previous session")
             });
             return ExecOutcome::err();
@@ -178,11 +186,13 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         );
         s = selected_session.clone();
         if s.is_none() {
-            inv.error( |out| out.write_all(b"can't find last session"));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"can't find last session")
+            });
             return ExecOutcome::err();
         }
     } else {
-        if inv.client().is_none() {
+        if execution_client.upgrade().is_none() {
             return ExecOutcome::ok();
         }
         if let Some(pane) = wp.as_ref().filter(|pane| {
@@ -206,7 +216,7 @@ fn cmd_switch_client_exec<'a, 'ctx>(
         }
         if wl.is_alive() {
             (s.as_ref().expect("live session")).select_winlink(wl.clone());
-            inv.context_mut().current = cmd_find_state::from_session(
+            cmd_ctx.current = cmd_find_state::from_session(
                 s.as_ref().expect("live session"),
                 0 as ::core::ffi::c_int,
             );
@@ -223,9 +233,8 @@ fn cmd_switch_client_exec<'a, 'ctx>(
             .update_environment(&source);
     }
     tc.clone().expect("live client").set_session(s.as_ref());
-    if !inv.flags() & CMDQ_STATE_REPEAT != 0 {
+    if !cmd_ctx.flags & CMDQ_STATE_REPEAT != 0 {
         tc.clone().expect("live client").set_key_table(None);
     }
     ExecOutcome::ok()
-})
 }

@@ -1,16 +1,13 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
 use tiri_core::arguments::{args_get, args_has, args_parse, args_string};
 use tiri_core::bindings::{key_bindings_get_table, key_bindings_remove, key_bindings_remove_table};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::key_string::key_string_parse_cstr;
 use tiri_core::shared::abi::{u_char, u_int};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::key::{KEYC_NONE, KEYC_UNKNOWN, key_code};
 pub static cmd_unbind_key_entry: cmd_entry = {
     cmd_entry {
@@ -34,14 +31,10 @@ pub static cmd_unbind_key_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_unbind_key_exec),
+        exec: Some(|cmd, _, client, _, _, _, _| Box::pin(cmd_unbind_key_exec(cmd, client))),
     }
 };
-fn cmd_unbind_key_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_unbind_key_exec(self_0: &cmd, execution_client: &ClientWeak) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let mut key: key_code = 0;
     let mut tablename: &CStr = c"";
@@ -50,7 +43,9 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
     if args_has(args, 'a' as i32 as u_char) != 0 {
         if keystr.is_some() {
             if quiet == 0 {
-                inv.error( |out| out.write_all(b"key given with -a"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"key given with -a")
+                });
             }
             return ExecOutcome::err();
         }
@@ -61,7 +56,7 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
         };
         if key_bindings_get_table(tablename, 0 as ::core::ffi::c_int).is_none() {
             if quiet == 0 {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"table ")?;
                     write_cstr(out, tablename)?;
                     out.write_all(b" doesn't exist")
@@ -74,7 +69,9 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
     }
     let Some(keystr) = keystr else {
         if quiet == 0 {
-            inv.error( |out| out.write_all(b"missing key"));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(b"missing key")
+            });
         }
         return ExecOutcome::err();
     };
@@ -83,7 +80,7 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
         || key == KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code
     {
         if quiet == 0 {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"unknown key: ")?;
                 write_cstr(out, keystr)
             });
@@ -94,7 +91,7 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
         tablename = args_get(args, 'T' as i32 as u_char).expect("-T has a value");
         if key_bindings_get_table(tablename, 0 as ::core::ffi::c_int).is_none() {
             if quiet == 0 {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"table ")?;
                     write_cstr(out, tablename)?;
                     out.write_all(b" doesn't exist")
@@ -109,5 +106,4 @@ fn cmd_unbind_key_exec<'a, 'ctx>(
     }
     key_bindings_remove(tablename, key);
     ExecOutcome::ok()
-})
 }

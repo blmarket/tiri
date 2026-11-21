@@ -1,9 +1,7 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::arguments::{args_make_commands, args_make_commands_prepare};
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
-use tiri_core::actions::ProgramRef;
+use tiri_core::actions::{Context, ProgramRef, Target};
 use tiri_core::arguments::{
     ARGS_PARSE_COMMANDS_OR_STRING, ArgsParseError, args, args_get, args_has, args_parse,
     args_parse_type,
@@ -11,11 +9,11 @@ use tiri_core::arguments::{
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::paste::paste_is_empty;
 use tiri_core::server_client::Client as _;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
 use tiri_core::shared::abi::{u_char, u_int};
 use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END, sort_order};
 use tiri_core::shared::window::window_mode;
@@ -51,7 +49,9 @@ pub static cmd_choose_tree_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 pub static cmd_choose_client_entry: cmd_entry = {
@@ -78,7 +78,9 @@ pub static cmd_choose_client_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 pub static cmd_choose_buffer_entry: cmd_entry = {
@@ -105,7 +107,9 @@ pub static cmd_choose_buffer_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 pub static cmd_customize_mode_entry: cmd_entry = {
@@ -130,7 +134,9 @@ pub static cmd_customize_mode_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 pub static cmd_switch_mode_entry: cmd_entry = {
@@ -155,7 +161,9 @@ pub static cmd_switch_mode_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 pub static cmd_display_panes_entry: cmd_entry = {
@@ -180,7 +188,9 @@ pub static cmd_display_panes_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_choose_tree_exec),
+        exec: Some(|cmd, ctx, client, source, target, tc, _| {
+            Box::pin(cmd_choose_tree_exec(cmd, ctx, client, source, target, tc))
+        }),
     }
 };
 fn cmd_choose_tree_args_parse(
@@ -189,14 +199,17 @@ fn cmd_choose_tree_args_parse(
 ) -> Result<args_parse_type, ArgsParseError> {
     Ok(ARGS_PARSE_COMMANDS_OR_STRING)
 }
-fn cmd_choose_tree_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_choose_tree_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let source = inv.source().clone();
-    let target = inv.target().clone();
+    let source = source_target.clone();
+    let target = command_target.clone();
     let wp = target.pane_handle();
 
     let mut order: sort_order = SORT_ACTIVITY;
@@ -204,7 +217,9 @@ fn cmd_choose_tree_exec<'a, 'ctx>(
     if order as ::core::ffi::c_uint == SORT_END as ::core::ffi::c_int as ::core::ffi::c_uint
         && args_has(args, 'O' as i32 as u_char) != 0
     {
-        inv.error( |out| out.write_all(b"invalid sort order"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"invalid sort order")
+        });
         return ExecOutcome::err();
     }
     if std::ptr::eq(cmd_get_entry(self_0), &cmd_display_panes_entry) {
@@ -214,7 +229,12 @@ fn cmd_choose_tree_exec<'a, 'ctx>(
             &target,
             args,
             || {
-                let mut state = args_make_commands_prepare(self_0, inv,
+                let mut state = args_make_commands_prepare(
+                    self_0,
+                    cmd_ctx,
+                    execution_client,
+                    command_target,
+                    target_client,
                     0,
                     Some(c"select-pane -t \"%%%\""),
                     0,
@@ -226,7 +246,7 @@ fn cmd_choose_tree_exec<'a, 'ctx>(
                 })
             },
         ) {
-            inv.error( |out| write_cstr(out, &*err));
+            invocation::error(self_0, execution_client, |out| write_cstr(out, &*err));
         }
         return ExecOutcome::ok();
     }
@@ -252,5 +272,4 @@ fn cmd_choose_tree_exec<'a, 'ctx>(
         .expect("mode target pane")
         .set_mode(None, mode, Some(&target), Some(args));
     ExecOutcome::ok()
-})
 }

@@ -1,19 +1,18 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_count, args_has, args_parse, args_string, args_strtonum_result};
 use tiri_core::compat::strtonum::strtonum;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::resize::{default_window_size, recalculate_size};
 use tiri_core::shared::abi::{u_char, u_int};
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::limits::INT_MAX;
 use tiri_core::shared::session::SessionRef;
-use tiri_core::shared::window::winlink;
-use tiri_core::shared::window::{WINDOW_MAXIMUM, WINDOW_MINIMUM, WINDOW_SIZE_LARGEST};
+use tiri_core::shared::window::{WINDOW_MAXIMUM, WINDOW_MINIMUM, WINDOW_SIZE_LARGEST, winlink};
 use tiri_core::window::Window as _;
 use tiri_core::winlink::winlink_window;
 
@@ -40,16 +39,18 @@ pub static cmd_resize_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_resize_window_exec),
+        exec: Some(|cmd, _, client, _, target, _, _| {
+            Box::pin(cmd_resize_window_exec(cmd, client, target))
+        }),
     }
 };
-fn cmd_resize_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_resize_window_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
     let window_owner = winlink_window(&wl).expect("resize target window");
     let result = (|| {
@@ -69,7 +70,7 @@ fn cmd_resize_window_exec<'a, 'ctx>(
             );
             adjust = parsed.unwrap_or(0) as u_int;
             if let Err(errstr) = parsed {
-                inv.error( |out| {
+                invocation::error(self_0, execution_client, |out| {
                     out.write_all(b"adjustment ")?;
                     write_cstr(out, errstr)
                 });
@@ -87,7 +88,7 @@ fn cmd_resize_window_exec<'a, 'ctx>(
             ) {
                 Ok(value) => value as u_int,
                 Err(error) => {
-                    inv.error( |out| {
+                    invocation::error(self_0, execution_client, |out| {
                         out.write_all(b"width ")?;
                         write_cstr(out, error.message())
                     });
@@ -104,7 +105,7 @@ fn cmd_resize_window_exec<'a, 'ctx>(
             ) {
                 Ok(value) => value as u_int,
                 Err(error) => {
-                    inv.error( |out| {
+                    invocation::error(self_0, execution_client, |out| {
                         out.write_all(b"height ")?;
                         write_cstr(out, error.message())
                     });
@@ -154,5 +155,4 @@ fn cmd_resize_window_exec<'a, 'ctx>(
     })();
     drop(window_owner);
     result
-})
 }

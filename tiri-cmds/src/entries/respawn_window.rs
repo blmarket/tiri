@@ -1,19 +1,16 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_flag_values, args_get, args_has, args_parse, args_to_vector};
 use tiri_core::environ::{environ_create, environ_put};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::server_fn::server_redraw_window;
 use tiri_core::session::Session as _;
 use tiri_core::shared::abi::u_char;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::session::SessionRef;
-use tiri_core::shared::spawn::spawn_context;
-use tiri_core::shared::spawn::{SPAWN_EMPTY, SPAWN_KILL, SPAWN_RESPAWN};
+use tiri_core::shared::spawn::{SPAWN_EMPTY, SPAWN_KILL, SPAWN_RESPAWN, spawn_context};
 use tiri_core::shared::window::winlink;
 use tiri_core::winlink::winlink_window;
 pub static cmd_respawn_window_entry: cmd_entry = {
@@ -38,16 +35,20 @@ pub static cmd_respawn_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_respawn_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_respawn_window_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
-fn cmd_respawn_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_respawn_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut sc: spawn_context = spawn_context {
         geometry: None,
         format: None,
@@ -64,11 +65,11 @@ fn cmd_respawn_window_exec<'a, 'ctx>(
         flags: 0,
     };
     let mut argv_owner = Vec::new();
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let mut _tc: Option<ClientRef> = tc_owner.clone();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
-    sc.format = Some(inv.format());
+    sc.format = Some(invocation::format(self_0, cmd_ctx, execution_client));
     sc.target_session = target.s.clone();
     sc.s = std::rc::Rc::downgrade(s.as_ref().expect("live session"));
     sc.set_wl(wl.clone());
@@ -95,7 +96,7 @@ fn cmd_respawn_window_exec<'a, 'ctx>(
         sc.flags |= SPAWN_KILL;
     }
     if let Err(cause) = s.as_ref().expect("live session").spawn_window(&mut sc) {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"respawn window failed: ")?;
             write_cstr(out, cause.as_c_str())
         });
@@ -105,5 +106,4 @@ fn cmd_respawn_window_exec<'a, 'ctx>(
     server_redraw_window((winlink_window(&wl).as_ref()).expect("live window"));
     drop(sc.environ.take());
     ExecOutcome::ok()
-})
 }

@@ -1,15 +1,14 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_entry;
+use crate::cmd::invocation::ExecOutcome;
 use crate::shared::command::{
-    CMD_AFTERHOOK, CMD_CLIENT_TFLAG, CMD_TARGET_CLIENT_USAGE, CMD_TARGET_SESSION_USAGE,
+    CMD_AFTERHOOK, CMD_CLIENT_TFLAG, CMD_FIND_PANE, CMD_FIND_SESSION, CMD_TARGET_CLIENT_USAGE,
+    CMD_TARGET_SESSION_USAGE, cmd, cmd_entry, cmd_entry_flag,
 };
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use tiri_core::actions::Target;
 use tiri_core::arguments::args_parse;
 use tiri_core::resize::recalculate_sizes;
 use tiri_core::server_fn::{server_lock, server_lock_client, server_lock_session};
+use tiri_core::shared::client::ClientWeak;
 pub static cmd_lock_server_entry: cmd_entry = {
     cmd_entry {
         name: c"lock-server",
@@ -32,7 +31,7 @@ pub static cmd_lock_server_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_lock_server_exec),
+        exec: Some(|cmd, _, _, _, target, tc, _| Box::pin(cmd_lock_server_exec(cmd, target, tc))),
     }
 };
 pub static cmd_lock_session_entry: cmd_entry = {
@@ -57,7 +56,7 @@ pub static cmd_lock_session_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_lock_server_exec),
+        exec: Some(|cmd, _, _, _, target, tc, _| Box::pin(cmd_lock_server_exec(cmd, target, tc))),
     }
 };
 pub static cmd_lock_client_entry: cmd_entry = {
@@ -82,16 +81,16 @@ pub static cmd_lock_client_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_TFLAG,
-        exec: Some(cmd_lock_server_exec),
+        exec: Some(|cmd, _, _, _, target, tc, _| Box::pin(cmd_lock_server_exec(cmd, target, tc))),
     }
 };
-fn cmd_lock_server_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-    let target = inv.target().clone();
-    let tc_owner = inv.target_client();
+async fn cmd_lock_server_exec(
+    self_0: &cmd,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
+    let target = command_target.clone();
+    let tc_owner = target_client.upgrade();
     if std::ptr::eq(cmd_get_entry(self_0), &cmd_lock_server_entry) {
         server_lock();
     } else if std::ptr::eq(cmd_get_entry(self_0), &cmd_lock_session_entry) {
@@ -101,5 +100,4 @@ fn cmd_lock_server_exec<'a, 'ctx>(
     }
     recalculate_sizes();
     ExecOutcome::ok()
-})
 }

@@ -1,7 +1,6 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::events::events_fire;
 use tiri_core::events_payload::{
@@ -13,13 +12,12 @@ use tiri_core::options::{options_get_string, options_set_string};
 use tiri_core::server::{
     marked_pane, server_check_marked, server_clear_marked, server_is_marked, server_set_marked,
 };
-use tiri_core::server_client::Client as _;
-use tiri_core::server_client::ClientRegistry;
+use tiri_core::server_client::{Client as _, ClientRegistry};
 use tiri_core::server_fn::{
     server_redraw_client, server_redraw_window, server_redraw_window_borders, server_status_window,
 };
 use tiri_core::session::Session;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::layout::Direction;
 use tiri_core::shared::window::WindowRef;
 use tiri_core::tty::tty_window_bigger;
@@ -28,8 +26,7 @@ use tiri_core::winlink::winlink_window;
 
 use tiri_core::window_pane::WindowPane as _;
 
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag};
 use tiri_core::shared::abi::uint64_t;
 use tiri_core::shared::client::{CLIENT_CONTROL, CLIENT_REDRAWBORDERS, CLIENT_REDRAWSTATUS};
 use tiri_core::shared::target::Target as cmd_find_state;
@@ -55,7 +52,9 @@ pub static cmd_select_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_pane_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_select_pane_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 pub static cmd_last_pane_entry: cmd_entry = {
@@ -80,7 +79,9 @@ pub static cmd_last_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_select_pane_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_select_pane_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 fn cmd_select_pane_redraw(w_owner: &WindowRef) {
@@ -143,9 +144,9 @@ fn cmd_select_pane_redraw(w_owner: &WindowRef) {
         c = registry_c_owner.clone();
     }
 }
-fn cmd_select_pane_marked_pane(command: &cmd, inv: &Invocation<'_>) -> ExecOutcome {
+fn cmd_select_pane_marked_pane(command: &cmd, command_target: &Target) -> ExecOutcome {
     let arguments = cmd_get_args(command);
-    let mut target_state = inv.target().clone();
+    let mut target_state = command_target.clone();
     let target = &mut target_state;
     let pane = target.pane_handle().expect("marked target pane");
     let link = target.winlink_handle();
@@ -198,14 +199,17 @@ fn cmd_select_pane_marked_pane(command: &cmd, inv: &Invocation<'_>) -> ExecOutco
     }
     ExecOutcome::ok()
 }
-fn cmd_select_pane_exec<'a, 'ctx>(
-    command: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_select_pane_exec(
+    command: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
     let entry = cmd_get_entry(command);
     let arguments = cmd_get_args(command);
-    let mut target_state = inv.target().clone();
+    let mut target_state = command_target.clone();
     let target = &mut target_state;
     let link = target.winlink_handle();
     let original_pane = target.pane_handle().expect("select target pane");
@@ -225,7 +229,9 @@ fn cmd_select_pane_exec<'a, 'ctx>(
                     .or_else(|| window.step_pane(Some(&active), false).upgrade());
             }
             let Some(last) = last else {
-                inv.error( |out| out.write_all(b"no last pane"));
+                invocation::error(command, execution_client, |out| {
+                    out.write_all(b"no last pane")
+                });
                 return ExecOutcome::err();
             };
             if args_has(arguments, b'e') != 0 || args_has(arguments, b'd') != 0 {
@@ -239,7 +245,7 @@ fn cmd_select_pane_exec<'a, 'ctx>(
                 }
                 window.redraw_active_switch(Some(&last));
                 if window.select_pane(&last, true) != 0 {
-                    inv.context_mut().current = cmd_find_state::from_winlink(link.clone(), 0);
+                    cmd_ctx.current = cmd_find_state::from_winlink(link.clone(), 0);
                     cmd_select_pane_redraw(&window);
                 }
                 if !visible && window.pop_zoom() {
@@ -249,7 +255,7 @@ fn cmd_select_pane_exec<'a, 'ctx>(
             return ExecOutcome::ok();
         }
         if args_has(arguments, b'm') != 0 || args_has(arguments, b'M') != 0 {
-            return cmd_select_pane_marked_pane(command, inv);
+            return cmd_select_pane_marked_pane(command, command_target);
         }
         if let Some(style) = args_get(arguments, b'P') {
             {
@@ -265,7 +271,7 @@ fn cmd_select_pane_exec<'a, 'ctx>(
         }
         if args_has(arguments, b'g') != 0 {
             let style = options_get_string(&original_pane.borrow_options_mut(), c"window-style");
-            inv.print( |out| write_cstr(out, &*style));
+            invocation::print(execution_client, |out| write_cstr(out, &*style));
             return ExecOutcome::ok();
         }
         let direction = [
@@ -298,7 +304,7 @@ fn cmd_select_pane_exec<'a, 'ctx>(
         }
         if args_has(arguments, b'T') != 0 {
             let title =
-                inv.format_single( args_get(arguments, b'T').expect("pane title"));
+                invocation::format_single(command, cmd_ctx, execution_client, target_client, command_target,  args_get(arguments, b'T').expect("pane title"));
             if pane.set_title(&title) {
                 let mut find = cmd_find_state::default();
                 find = cmd_find_state::from_pane(&pane, 0)
@@ -325,12 +331,16 @@ fn cmd_select_pane_exec<'a, 'ctx>(
         }
         window.redraw_active_switch(Some(&pane));
         if window.select_pane(&pane, true) != 0 {
-            inv.context_mut().current =
+            cmd_ctx.current =
                 cmd_find_state::from_winlink_pane(link.clone(), &pane, 0);
         }
         {
-            let hook_target = inv.context().current.clone();
-            inv.insert_hook(Some(&hook_target), command, |out| out.write_all(b"after-select-pane"));
+            let hook_target = cmd_ctx.current.clone();
+            on_event(
+                cmd_ctx,
+                execution_client,
+                invocation::CommandEvent::Hook(&hook_target, c"after-select-pane"),
+            );
         }
         cmd_select_pane_redraw(&window);
         if !visible && window.pop_zoom() {
@@ -340,5 +350,4 @@ fn cmd_select_pane_exec<'a, 'ctx>(
     })();
     drop(window);
     result
-})
 }

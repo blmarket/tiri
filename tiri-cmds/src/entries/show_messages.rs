@@ -1,16 +1,17 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_CLIENT_CANFAIL, CMD_CLIENT_TFLAG, CMD_FIND_PANE, cmd, cmd_entry,
+    cmd_entry_flag,
+};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::{format_add, format_add_time, format_expand_cstring};
 use tiri_core::job::job_print_summary;
 use tiri_core::server::message_log;
 use tiri_core::shared::abi::u_char;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::tty::tty_term_descriptions;
 
 pub const SHOW_MESSAGES_TEMPLATE: &std::ffi::CStr = c"#{t/p:message_time}: #{message_text}";
@@ -36,16 +37,19 @@ pub static cmd_show_messages_entry: cmd_entry = {
             flags: 0,
         },
         flags: CMD_AFTERHOOK | CMD_CLIENT_TFLAG | CMD_CLIENT_CANFAIL,
-        exec: Some(cmd_show_messages_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_show_messages_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
 fn cmd_show_messages_terminals(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    execution_client: &ClientWeak,
+    target_client: &ClientWeak,
     mut blank: ::core::ffi::c_int,
 ) -> ::core::ffi::c_int {
     let args = cmd_get_args(self_0);
-    let tc_owner = inv.target_client();
+    let tc_owner = target_client.upgrade();
     let target = if args_has(args, b't') != 0 {
         tc_owner.as_ref()
     } else {
@@ -54,10 +58,10 @@ fn cmd_show_messages_terminals(
     let mut n = 0_u32;
     for term in tty_term_descriptions(target) {
         if blank != 0 {
-            inv.print( |_| Ok(()));
+            invocation::print(execution_client, |_| Ok(()));
             blank = 0;
         }
-        inv.print( |out| {
+        invocation::print(execution_client, |out| {
             write!(out, "Terminal {}: ", n)?;
             out.write_all(term.name.to_bytes())?;
             out.write_all(b" for ")?;
@@ -66,35 +70,43 @@ fn cmd_show_messages_terminals(
         });
         n = n.wrapping_add(1);
         for code in term.codes {
-            inv.print( |out| out.write_all(code.as_bytes()));
+            invocation::print(execution_client, |out| out.write_all(code.as_bytes()));
         }
     }
     i32::from(n != 0)
 }
 
-fn cmd_show_messages_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_show_messages_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let mut done: ::core::ffi::c_int = 0;
     let mut blank: ::core::ffi::c_int = 0;
     blank = 0 as ::core::ffi::c_int;
     done = blank;
     if args_has(args, 'T' as i32 as u_char) != 0 {
-        blank = cmd_show_messages_terminals(self_0, inv, blank);
+        blank = cmd_show_messages_terminals(self_0, execution_client, target_client, blank);
         done = 1 as ::core::ffi::c_int;
     }
     if args_has(args, 'J' as i32 as u_char) != 0 {
-        let queue_client = inv.client();
+        let queue_client = execution_client.upgrade();
         job_print_summary(queue_client.as_ref(), blank);
         done = 1 as ::core::ffi::c_int;
     }
     if done != 0 {
         return ExecOutcome::ok();
     }
-    let mut ft_owner = inv.format_from_target();
+    let mut ft_owner = invocation::format_from_target(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+    );
     let ft = &mut *ft_owner;
     let messages: Vec<_> = message_log.with_borrow(|log| {
         log.iter_rev()
@@ -106,9 +118,8 @@ fn cmd_show_messages_exec<'a, 'ctx>(
         format_add(ft, c"message_number", |out| write!(out, "{}", number));
         format_add_time(ft, c"message_time", msg_time);
         let s = format_expand_cstring(ft, SHOW_MESSAGES_TEMPLATE);
-        inv.print( |out| write_cstr(out, &*s));
+        invocation::print(execution_client, |out| write_cstr(out, &*s));
     }
     drop(ft_owner);
     ExecOutcome::ok()
-})
 }

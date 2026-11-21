@@ -1,7 +1,6 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
+use crate::cmd::invocation::{self, ExecOutcome};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::events::events_fire_window;
 use tiri_core::resize::recalculate_sizes;
@@ -10,12 +9,13 @@ use tiri_core::server_fn::{
     server_kill_window, server_redraw_session, server_redraw_window, server_status_session,
     server_unzoom_window,
 };
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::window::Window as _;
 use tiri_core::winlink::winlink_window;
 
-use crate::shared::command::CMD_FIND_DEFAULT_MARKED;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_FIND_DEFAULT_MARKED, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag,
+};
 use tiri_core::session::Session;
 use tiri_core::shared::abi::u_char;
 use tiri_core::shared::client::ClientRef;
@@ -47,17 +47,21 @@ pub static cmd_join_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_join_pane_exec),
+        exec: Some(|cmd, ctx, client, source, target, _, _| {
+            Box::pin(cmd_join_pane_exec(cmd, ctx, client, source, target))
+        }),
     }
 };
-fn cmd_join_pane_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_join_pane_exec(
+    self_0: &cmd,
+    cmd_ctx: &mut Context,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
-    let source = inv.source().clone();
+    let target = command_target.clone();
+    let source = source_target.clone();
     let mut dst_s: Option<SessionRef> = None;
     let mut src_wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
     let mut dst_wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
@@ -76,7 +80,7 @@ fn cmd_join_pane_exec<'a, 'ctx>(
         server_unzoom_window(&dst_window);
         server_unzoom_window(src_owner);
         if std::rc::Rc::ptr_eq(&src_pane_owner, &dst_pane_owner) {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"source and target panes must be different")
             });
             return ExecOutcome::err();
@@ -99,7 +103,9 @@ fn cmd_join_pane_exec<'a, 'ctx>(
         }
         if let Err(reason) = dst_window.rearrange_panes(&order) {
             src_pane_owner.reparent(src_owner);
-            inv.error( |out| out.write_all(reason.to_bytes()));
+            invocation::error(self_0, execution_client, |out| {
+                out.write_all(reason.to_bytes())
+            });
             return ExecOutcome::err();
         }
         ClientRef::forget_pane(&src_pane_owner);
@@ -122,7 +128,7 @@ fn cmd_join_pane_exec<'a, 'ctx>(
         if args_has(args, 'd' as i32 as u_char) == 0 {
             dst_window.select_pane(&src_pane_owner, true);
             (dst_s.as_ref().expect("live session")).select_index(dst_idx);
-            inv.context_mut().current = cmd_find_state::from_session(
+            cmd_ctx.current = cmd_find_state::from_session(
                 dst_s.as_ref().expect("live session"),
                 0 as ::core::ffi::c_int,
             );
@@ -140,7 +146,6 @@ fn cmd_join_pane_exec<'a, 'ctx>(
     }
     drop(dst_window);
     result
-})
 }
 
 fn cmd_join_pane_finish(source: WindowRef, destination: &WindowRef) {

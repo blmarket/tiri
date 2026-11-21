@@ -1,16 +1,13 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::parse::cmd_parse_from_buffer;
 use crate::cmd::{cmd_get_args, cmd_get_parse_flags};
-use crate::shared::command::CMD_FIND_PANE;
 use crate::shared::command::{
-    CMD_FIND_CANFAIL, CMD_PARSE_PARSEONLY, CMD_PARSE_QUIET, CMD_PARSE_VERBOSE,
-    CMD_SOURCE_FILE_DEPTH_LIMIT,
+    CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_PARSE_PARSEONLY, CMD_PARSE_QUIET, CMD_PARSE_VERBOSE,
+    CMD_SOURCE_FILE_DEPTH_LIMIT, cmd, cmd_entry, cmd_entry_flag, cmd_list, cmd_parse_input,
 };
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, cmd_list, cmd_parse_input};
 use std::ffi::{CStr, CString};
-use std::future::Future;
-use std::pin::Pin;
 use std::rc::Rc;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_count, args_has, args_parse, args_string};
 use tiri_core::cfg::{cfg_add_cause, cfg_finished, cfg_print_causes};
 use tiri_core::file::{FileOutcome, file_read_with_completion};
@@ -19,8 +16,7 @@ use tiri_core::libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
 use tiri_core::log::{log_cstr, log_debug};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
-use tiri_core::shared::client::CLIENT_CONTROL;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
 use tiri_core::shared::errno::ErrorText;
 
 struct SourceDepth {
@@ -54,7 +50,9 @@ pub static cmd_source_file_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_source_file_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_source_file_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 
@@ -111,21 +109,24 @@ fn parse_source_read(mut read: FileOutcome, mut input: cmd_parse_input) -> Sourc
     }
 }
 
-async fn cmd_source_file_chain<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
+async fn cmd_source_file_chain(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    on_event: &mut invocation::HandleEvent<'_>,
     mut files: std::vec::IntoIter<CString>,
     mut depth: SourceDepth,
     flags: i32,
     mut failed: bool,
 ) -> ExecOutcome {
-    inv.suspend(self_0);
+    on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
     let mut loaded = Vec::new();
     while let Some(path) = files.next() {
         let input = cmd_parse_input {
             flags,
             line: 1,
-            format: Some(inv.format()),
+            format: Some(invocation::format(self_0, cmd_ctx, execution_client)),
             c: depth.client.as_ref().map(Rc::downgrade).unwrap_or_default(),
             ..Default::default()
         };
@@ -139,7 +140,7 @@ async fn cmd_source_file_chain<'a, 'ctx>(
                 loaded.push((commands, file));
             }
             Some(SourceRead::ReadError(error, path)) => {
-                inv.error(|out| {
+                invocation::error(self_0, execution_client, |out| {
                     write!(
                         out,
                         "{}",
@@ -179,7 +180,7 @@ async fn cmd_source_file_chain<'a, 'ctx>(
     if loaded.is_empty() && depth.is_none() {
         return ExecOutcome::ok();
     }
-    let current = inv.target().clone();
+    let current = command_target.clone();
     ExecOutcome::tail(move |ctx| {
         Box::pin(async move {
             for (commands, current_file) in loaded {
@@ -216,147 +217,167 @@ fn cmd_source_file_quote_for_glob(path: &CStr) -> CString {
     CString::new(quoted).expect("C string path has no interior NUL")
 }
 
-fn cmd_source_file_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let args = cmd_get_args(self_0);
-        let c = inv.client();
-        let mut failed = false;
-        match &c {
-            None => {
-                if SOURCE_FILE_DEPTH.get() >= CMD_SOURCE_FILE_DEPTH_LIMIT as u_int {
-                    inv.error(|out| out.write_all(b"too many nested files"));
-                    return ExecOutcome::err();
-                }
-                let depth = SOURCE_FILE_DEPTH.get().wrapping_add(1);
-                SOURCE_FILE_DEPTH.set(depth);
-                log_debug(format_args!(
-                    "{}: depth now {}",
-                    "cmd_source_file_exec", depth
-                ));
+async fn cmd_source_file_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let args = cmd_get_args(self_0);
+    let c = execution_client.upgrade();
+    let mut failed = false;
+    match &c {
+        None => {
+            if SOURCE_FILE_DEPTH.get() >= CMD_SOURCE_FILE_DEPTH_LIMIT as u_int {
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"too many nested files")
+                });
+                return ExecOutcome::err();
             }
-            Some(client) => {
-                let Some(depth) = client.enter_source_file(CMD_SOURCE_FILE_DEPTH_LIMIT as u32)
-                else {
-                    inv.error(|out| out.write_all(b"too many nested files"));
-                    return ExecOutcome::err();
-                };
-                log_debug(format_args!(
-                    "{}: depth now {}",
-                    "cmd_source_file_exec", depth
-                ));
-            }
+            let depth = SOURCE_FILE_DEPTH.get().wrapping_add(1);
+            SOURCE_FILE_DEPTH.set(depth);
+            log_debug(format_args!(
+                "{}: depth now {}",
+                "cmd_source_file_exec", depth
+            ));
         }
-        let mut depth = SourceDepth {
-            client: c.clone(),
-            active: true,
-        };
-        let mut files = Vec::new();
-        let mut flags = 0;
-        if args_has(args, 'q' as i32 as u_char) != 0 {
-            flags |= CMD_PARSE_QUIET;
-        }
-        if args_has(args, 'n' as i32 as u_char) != 0 {
-            flags |= CMD_PARSE_PARSEONLY;
-        }
-        if c.is_none()
-            || !c.as_ref().expect("live client").flags() & CLIENT_CONTROL as uint64_t != 0
-        {
-            let parse_flags = cmd_get_parse_flags(self_0);
-            if args_has(args, 'v' as i32 as u_char) != 0 || parse_flags & CMD_PARSE_VERBOSE != 0 {
-                flags |= CMD_PARSE_VERBOSE;
-            }
-        }
-        let cwd_owner =
-            ClientRef::working_directory(c.as_ref(), None).expect("source working directory");
-        let cwd = cmd_source_file_quote_for_glob(&cwd_owner);
-        let mut i: u_int = 0;
-        while i < args_count(args) {
-            let mut path: &CStr = args_string(args, i).expect("argument is present");
-            let expanded = if args_has(args, 'F' as i32 as u_char) != 0 {
-                Some(inv.format_single(path))
-            } else {
-                None
+        Some(client) => {
+            let Some(depth) = client.enter_source_file(CMD_SOURCE_FILE_DEPTH_LIMIT as u32) else {
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"too many nested files")
+                });
+                return ExecOutcome::err();
             };
-            if let Some(expanded) = expanded.as_deref() {
-                path = expanded;
-            }
-            if path == c"-" {
-                cmd_source_file_add(&mut files, c"-");
+            log_debug(format_args!(
+                "{}: depth now {}",
+                "cmd_source_file_exec", depth
+            ));
+        }
+    }
+    let mut depth = SourceDepth {
+        client: c.clone(),
+        active: true,
+    };
+    let mut files = Vec::new();
+    let mut flags = 0;
+    if args_has(args, 'q' as i32 as u_char) != 0 {
+        flags |= CMD_PARSE_QUIET;
+    }
+    if args_has(args, 'n' as i32 as u_char) != 0 {
+        flags |= CMD_PARSE_PARSEONLY;
+    }
+    if c.is_none() || !c.as_ref().expect("live client").flags() & CLIENT_CONTROL as uint64_t != 0 {
+        let parse_flags = cmd_get_parse_flags(self_0);
+        if args_has(args, 'v' as i32 as u_char) != 0 || parse_flags & CMD_PARSE_VERBOSE != 0 {
+            flags |= CMD_PARSE_VERBOSE;
+        }
+    }
+    let cwd_owner =
+        ClientRef::working_directory(c.as_ref(), None).expect("source working directory");
+    let cwd = cmd_source_file_quote_for_glob(&cwd_owner);
+    let mut i: u_int = 0;
+    while i < args_count(args) {
+        let mut path: &CStr = args_string(args, i).expect("argument is present");
+        let expanded = if args_has(args, 'F' as i32 as u_char) != 0 {
+            Some(invocation::format_single(
+                self_0,
+                cmd_ctx,
+                execution_client,
+                target_client,
+                command_target,
+                path,
+            ))
+        } else {
+            None
+        };
+        if let Some(expanded) = expanded.as_deref() {
+            path = expanded;
+        }
+        if path == c"-" {
+            cmd_source_file_add(&mut files, c"-");
+        } else {
+            let pattern = if path.to_bytes().first() == Some(&b'/') {
+                path.to_owned()
             } else {
-                let pattern = if path.to_bytes().first() == Some(&b'/') {
-                    path.to_owned()
-                } else {
-                    let cwd_bytes = cwd.to_bytes();
-                    let path_bytes = path.to_bytes();
-                    let mut bytes = Vec::with_capacity(cwd_bytes.len() + 1 + path_bytes.len());
-                    bytes.extend_from_slice(cwd_bytes);
-                    bytes.push(b'/');
-                    bytes.extend_from_slice(path_bytes);
-                    CString::new(bytes).expect("C strings have no interior NUL")
-                };
-                log_debug(format_args!(
-                    "{}: {}",
-                    "cmd_source_file_exec",
-                    log_cstr(&pattern)
-                ));
-                match tiri_core::tiri_sys::glob(pattern.as_c_str()) {
-                    Err(result) => {
-                        if result != GLOB_NOMATCH || !flags & CMD_PARSE_QUIET != 0 {
-                            let error = if result == GLOB_NOMATCH {
-                                ENOENT
-                            } else if result == GLOB_NOSPACE {
-                                ENOMEM
-                            } else {
-                                EINVAL
-                            };
-                            inv.error(|out| {
-                                write!(
-                                    out,
-                                    "{}",
-                                    ErrorText(&std::io::Error::from_raw_os_error(error))
-                                )?;
-                                out.write_all(b": ")?;
-                                write_cstr(out, path)
-                            });
-                            failed = true;
-                        }
-                    }
-                    Ok(matches) => {
-                        for path in &matches {
-                            cmd_source_file_add(&mut files, path);
-                        }
+                let cwd_bytes = cwd.to_bytes();
+                let path_bytes = path.to_bytes();
+                let mut bytes = Vec::with_capacity(cwd_bytes.len() + 1 + path_bytes.len());
+                bytes.extend_from_slice(cwd_bytes);
+                bytes.push(b'/');
+                bytes.extend_from_slice(path_bytes);
+                CString::new(bytes).expect("C strings have no interior NUL")
+            };
+            log_debug(format_args!(
+                "{}: {}",
+                "cmd_source_file_exec",
+                log_cstr(&pattern)
+            ));
+            match tiri_core::tiri_sys::glob(pattern.as_c_str()) {
+                Err(result) => {
+                    if result != GLOB_NOMATCH || !flags & CMD_PARSE_QUIET != 0 {
+                        let error = if result == GLOB_NOMATCH {
+                            ENOENT
+                        } else if result == GLOB_NOSPACE {
+                            ENOMEM
+                        } else {
+                            EINVAL
+                        };
+                        invocation::error(self_0, execution_client, |out| {
+                            write!(
+                                out,
+                                "{}",
+                                ErrorText(&std::io::Error::from_raw_os_error(error))
+                            )?;
+                            out.write_all(b": ")?;
+                            write_cstr(out, path)
+                        });
+                        failed = true;
                     }
                 }
-                drop(pattern);
-            }
-            i = i.wrapping_add(1);
-        }
-        if !files.is_empty() {
-            drop(c);
-            return cmd_source_file_chain(self_0, inv, files.into_iter(), depth, flags, failed)
-                .await;
-        }
-        if !cfg_finished() {
-            depth.active = false;
-        } else {
-            if failed {
-                if let Some(client) = depth.client.as_ref() {
-                    if client.attached_session().upgrade().is_none() {
-                        client.set_return_value(1);
+                Ok(matches) => {
+                    for path in &matches {
+                        cmd_source_file_add(&mut files, path);
                     }
                 }
             }
-            depth.decrement_depth();
-            cfg_print_causes(c.as_ref());
+            drop(pattern);
         }
-        drop(depth);
+        i = i.wrapping_add(1);
+    }
+    if !files.is_empty() {
+        drop(c);
+        return cmd_source_file_chain(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            command_target,
+            on_event,
+            files.into_iter(),
+            depth,
+            flags,
+            failed,
+        )
+        .await;
+    }
+    if !cfg_finished() {
+        depth.active = false;
+    } else {
         if failed {
-            ExecOutcome::err()
-        } else {
-            ExecOutcome::ok()
+            if let Some(client) = depth.client.as_ref() {
+                if client.attached_session().upgrade().is_none() {
+                    client.set_return_value(1);
+                }
+            }
         }
-    })
+        depth.decrement_depth();
+        cfg_print_causes(c.as_ref());
+    }
+    drop(depth);
+    if failed {
+        ExecOutcome::err()
+    } else {
+        ExecOutcome::ok()
+    }
 }

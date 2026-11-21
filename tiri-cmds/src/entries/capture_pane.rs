@@ -1,9 +1,8 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
 use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::{CStr, CString};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::control::control_write;
 use tiri_core::file::{file_can_print, file_print, file_print_buffer};
@@ -12,7 +11,7 @@ use tiri_core::paste::paste_set_owned;
 use tiri_core::server_client::Client as _;
 use tiri_core::server_fn::server_redraw_window;
 use tiri_core::shared::abi::{u_char, uint64_t};
-use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef};
+use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
 use tiri_core::window_pane::WindowPane as _;
 pub static cmd_capture_pane_entry: cmd_entry = {
     cmd_entry {
@@ -37,7 +36,9 @@ pub static cmd_capture_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_capture_pane_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_capture_pane_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
 pub static cmd_clear_history_entry: cmd_entry = {
@@ -62,18 +63,22 @@ pub static cmd_clear_history_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_capture_pane_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_capture_pane_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
-fn cmd_capture_pane_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_capture_pane_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let c_owner = inv.client();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
-    let mut target_state = inv.target().clone();
+    let mut target_state = command_target.clone();
     let pane_owner = &mut target_state.wp.upgrade().expect("capture target pane");
     let mut buf: Vec<u8>;
     let mut cause: Option<CString> = None;
@@ -88,12 +93,12 @@ fn cmd_capture_pane_exec<'a, 'ctx>(
         drop(window);
         return ExecOutcome::ok();
     }
-    let cf = inv.format();
-    let tc = inv.target_client();
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
+    let tc = target_client.upgrade();
     buf = match pane_owner.capture(args, Some(&cf), tc.as_ref(), &target_state) {
         Ok(bytes) => bytes,
         Err(cause) => {
-            inv.error( |out| write_cstr(out, &*cause));
+            invocation::error(self_0, execution_client, |out| write_cstr(out, &*cause));
             return ExecOutcome::err();
         }
     };
@@ -109,7 +114,9 @@ fn cmd_capture_pane_exec<'a, 'ctx>(
             });
         } else {
             if file_can_print(c.as_ref()) == 0 {
-                inv.error( |out| out.write_all(b"can't write to client"));
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"can't write to client")
+                });
                 return ExecOutcome::err();
             }
             file_print_buffer(c_owner.as_ref(), &buf[..len]);
@@ -123,12 +130,11 @@ fn cmd_capture_pane_exec<'a, 'ctx>(
         if paste_set_owned(buf.into_boxed_slice(), bufname, Some(&mut cause))
             != 0 as ::core::ffi::c_int
         {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 write_cstr(out, (cause.as_ref().unwrap()).as_c_str())
             });
             return ExecOutcome::err();
         }
     }
     ExecOutcome::ok()
-})
 }

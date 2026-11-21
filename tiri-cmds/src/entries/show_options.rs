@@ -1,33 +1,29 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
-use tiri_core::hooks::hooks_is_event;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_FIND_CANFAIL};
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
 use std::ffi::{CStr, CString};
 use std::time::{Duration, UNIX_EPOCH};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_count, args_get, args_has, args_parse, args_string};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::{format_add, format_add_time, format_expand_cstring};
+use tiri_core::hooks::hooks_is_event;
 use tiri_core::monitor::{
     MONITOR_ALL_PANES, MONITOR_ALL_WINDOWS, MONITOR_PANE, MONITOR_SESSION, MONITOR_WINDOW,
-};
-use tiri_core::monitor::{
     subscription_fire_count as hooks_monitor_get_fire_count,
     subscription_fire_time as hooks_monitor_get_fire_time,
     subscription_text as hooks_monitor_to_cstring,
 };
-use tiri_core::options::OPTIONS_TABLE_IS_HOOK;
-use tiri_core::options::options_table;
-use tiri_core::options::options_table_entry;
 use tiri_core::options::{
-    OptionMatchFailure, OptionsScope, options_get_fire_count, options_get_fire_time,
-    options_get_monitor_data, options_is_array, options_is_string, options_iter,
-    options_match_owned, options_scope_from_flags, options_scope_from_name, options_to_cstring,
+    OPTIONS_TABLE_IS_HOOK, OptionMatchFailure, OptionsScope, options_get_fire_count,
+    options_get_fire_time, options_get_monitor_data, options_is_array, options_is_string,
+    options_iter, options_match_owned, options_scope_from_flags, options_scope_from_name,
+    options_table, options_table_entry, options_to_cstring,
 };
 use tiri_core::shared::abi::time_t;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::format::format_tree;
 
 pub const SHOW_OPTIONS_TEMPLATE: &std::ffi::CStr = c"#{?option_value_only,#{option_value},#{option_name}#{?option_has_array_key,[#{option_array_key}],}#{?option_is_parent,*,}#{?option_has_value, #{?option_is_string,#{q/a:option_value},#{option_value}},}}";
@@ -55,7 +51,9 @@ pub static cmd_show_options_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_options_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_show_options_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
 pub static cmd_show_window_options_entry: cmd_entry = {
@@ -80,7 +78,9 @@ pub static cmd_show_window_options_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_options_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_show_options_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
 pub static cmd_show_hooks_entry: cmd_entry = {
@@ -105,16 +105,20 @@ pub static cmd_show_hooks_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_show_options_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_show_options_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
-fn cmd_show_options_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_show_options_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let mut target_state = inv.target().clone();
+    let mut target_state = command_target.clone();
     let target = &mut target_state;
     let window = std::ptr::eq(cmd_get_entry(self_0), &cmd_show_window_options_entry) as i32;
     let show_hooks = std::ptr::eq(cmd_get_entry(self_0), &cmd_show_hooks_entry);
@@ -123,7 +127,7 @@ fn cmd_show_options_exec<'a, 'ctx>(
     if args_count(args) == 0 {
         let (scope, selected) = match options_scope_from_flags(args, window, &*target) {
             Ok(selected) => selected,
-            Err(cause) => return show_options_scope_error(inv, quiet, &cause),
+            Err(cause) => return show_options_scope_error(self_0, execution_client, quiet, &cause),
         };
         if monitor {
             let names = selected.with_local(|table| {
@@ -132,16 +136,39 @@ fn cmd_show_options_exec<'a, 'ctx>(
                     .collect::<Vec<_>>()
             });
             for name in names {
-                if !cmd_show_hooks_print_monitor(self_0, inv, &selected, &name) {
+                if !cmd_show_hooks_print_monitor(
+                    self_0,
+                    cmd_ctx,
+                    execution_client,
+                    command_target,
+                    target_client,
+                    &selected,
+                    &name,
+                ) {
                     break;
                 }
             }
             return ExecOutcome::ok();
         }
-        return cmd_show_options_all(self_0, inv, scope, &selected);
+        return cmd_show_options_all(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            command_target,
+            target_client,
+            scope,
+            &selected,
+        );
     }
 
-    let argument = inv.format_single( args_string(args, 0).unwrap_or(c""));
+    let argument = invocation::format_single(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+        args_string(args, 0).unwrap_or(c""),
+    );
     let parsed = match options_match_owned(&argument) {
         Ok(parsed) => parsed,
         Err(failure) => {
@@ -152,7 +179,7 @@ fn cmd_show_options_exec<'a, 'ctx>(
                 failure,
                 OptionMatchFailure::Parse | OptionMatchFailure::Ambiguous
             );
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(if ambiguous {
                     b"ambiguous option: "
                 } else {
@@ -165,12 +192,12 @@ fn cmd_show_options_exec<'a, 'ctx>(
     };
     let selected = match options_scope_from_name(args, window, &parsed.name, &*target) {
         Ok((_, selected)) => selected,
-        Err(cause) => return show_options_scope_error(inv, quiet, &cause),
+        Err(cause) => return show_options_scope_error(self_0, execution_client, quiet, &cause),
     };
     let resolved = show_options_resolve(&selected, &parsed.name, args_has(args, b'A') != 0);
     let Some((resolved, parent)) = resolved else {
         if parsed.name.as_bytes().first() == Some(&b'@') && !quiet {
-            inv.error( |out| {
+            invocation::error(self_0, execution_client, |out| {
                 out.write_all(b"invalid option: ")?;
                 write_cstr(out, &*argument)
             });
@@ -179,11 +206,22 @@ fn cmd_show_options_exec<'a, 'ctx>(
         return ExecOutcome::ok();
     };
     if monitor {
-        cmd_show_hooks_print_monitor(self_0, inv, &resolved, &parsed.name);
+        cmd_show_hooks_print_monitor(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            command_target,
+            target_client,
+            &resolved,
+            &parsed.name,
+        );
     } else {
         cmd_show_options_print(
             self_0,
-            inv,
+            cmd_ctx,
+            execution_client,
+            command_target,
+            target_client,
             &resolved,
             &parsed.name,
             parsed.array_key.as_deref(),
@@ -192,18 +230,18 @@ fn cmd_show_options_exec<'a, 'ctx>(
         );
     }
     ExecOutcome::ok()
-})
 }
 
 fn show_options_scope_error(
-    inv: &Invocation<'_>,
+    command_ref: &cmd,
+    execution_client: &ClientWeak,
     quiet: bool,
     cause: &CStr,
 ) -> ExecOutcome {
     if quiet {
         return ExecOutcome::ok();
     }
-    inv.error( |out| write_cstr(out, cause));
+    invocation::error(command_ref, execution_client, |out| write_cstr(out, cause));
     ExecOutcome::err()
 }
 
@@ -225,7 +263,10 @@ fn show_options_resolve(
 
 fn cmd_show_options_print(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
     scope: &OptionsScope,
     name: &CStr,
     array_key: Option<&CStr>,
@@ -266,7 +307,10 @@ fn cmd_show_options_print(
                     }
                     cmd_show_options_print(
                         self_0,
-                        inv,
+                        cmd_ctx,
+                        execution_client,
+                        command_target,
+                        target_client,
                         scope,
                         name,
                         Some(&key),
@@ -283,7 +327,13 @@ fn cmd_show_options_print(
     let template = args_get(args, b'F').map(CStr::to_owned);
     let value_only = args_has(args, b'v');
     let show_hooks = std::ptr::eq(cmd_get_entry(self_0), &cmd_show_hooks_entry);
-    let mut ft_owner = inv.format_from_target();
+    let mut ft_owner = invocation::format_from_target(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+    );
     let ft = &mut *ft_owner;
     let print = scope.with_entry(name, |entry| {
         let is_array = options_is_array(entry);
@@ -340,7 +390,7 @@ fn cmd_show_options_print(
     let template = template.as_deref().unwrap_or(SHOW_OPTIONS_TEMPLATE);
     let line = format_expand_cstring(ft, template);
     drop(ft_owner);
-    inv.print( |out| write_cstr(out, &*line));
+    invocation::print(execution_client, |out| write_cstr(out, &*line));
 }
 
 fn show_hook_add_fire_formats(ft: &mut format_tree, count: u32, time: time_t) {
@@ -358,7 +408,10 @@ fn show_hook_add_fire_formats(ft: &mut format_tree, count: u32, time: time_t) {
 
 fn cmd_show_hooks_print_monitor(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
     scope: &OptionsScope,
     name: &CStr,
 ) -> bool {
@@ -366,7 +419,13 @@ fn cmd_show_hooks_print_monitor(
     let template = args_get(args, b'F')
         .map(CStr::to_owned)
         .unwrap_or_else(|| SHOW_HOOKS_MONITOR_TEMPLATE.to_owned());
-    let mut ft_owner = inv.format_from_target();
+    let mut ft_owner = invocation::format_from_target(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+    );
     let ft = &mut *ft_owner;
     let print = scope.with_entry(name, |entry| {
         let Some(value) = hooks_monitor_to_cstring(name, entry) else {
@@ -412,7 +471,7 @@ fn cmd_show_hooks_print_monitor(
     if print == Some(true) {
         let line = format_expand_cstring(ft, &template);
         drop(ft_owner);
-        inv.print( |out| write_cstr(out, &*line));
+        invocation::print(execution_client, |out| write_cstr(out, &*line));
     } else {
         drop(ft_owner);
     }
@@ -421,7 +480,10 @@ fn cmd_show_hooks_print_monitor(
 
 fn cmd_show_options_all(
     self_0: &cmd,
-    inv: &Invocation<'_>,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
     scope: i32,
     selected: &OptionsScope,
 ) -> ExecOutcome {
@@ -449,7 +511,18 @@ fn cmd_show_options_all(
         let user_hook =
             name.as_bytes().first() == Some(&b'@') && (hooks_is_event(&name) != 0 || monitor);
         if (show_hooks && user_hook) || (!show_hooks && (!user_hook || include_hooks)) {
-            cmd_show_options_print(self_0, inv, selected, &name, None, 0, false);
+            cmd_show_options_print(
+                self_0,
+                cmd_ctx,
+                execution_client,
+                command_target,
+                target_client,
+                selected,
+                &name,
+                None,
+                0,
+                false,
+            );
         }
     }
     for definition in options_table
@@ -465,7 +538,18 @@ fn cmd_show_options_all(
         }
         let name = definition.name.unwrap();
         if let Some((resolved, parent)) = show_options_resolve(selected, name, include_parent) {
-            cmd_show_options_print(self_0, inv, &resolved, name, None, parent, false);
+            cmd_show_options_print(
+                self_0,
+                cmd_ctx,
+                execution_client,
+                command_target,
+                target_client,
+                &resolved,
+                name,
+                None,
+                parent,
+                false,
+            );
         }
     }
     ExecOutcome::ok()

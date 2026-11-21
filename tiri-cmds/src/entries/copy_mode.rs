@@ -1,14 +1,14 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::{cmd_get_args, cmd_get_entry};
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{CMD_AFTERHOOK, CMD_READONLY, CMD_TARGET_PANE_USAGE};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_READONLY, CMD_TARGET_PANE_USAGE, cmd, cmd_entry,
+    cmd_entry_flag,
+};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::u_char;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::key::{
     KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK,
 };
@@ -42,7 +42,9 @@ pub static cmd_copy_mode_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK | CMD_READONLY,
-        exec: Some(cmd_copy_mode_exec),
+        exec: Some(|cmd, ctx, client, source, target, _, _| {
+            Box::pin(cmd_copy_mode_exec(cmd, ctx, client, source, target))
+        }),
     }
 };
 pub static cmd_clock_mode_entry: cmd_entry = {
@@ -67,19 +69,23 @@ pub static cmd_clock_mode_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_copy_mode_exec),
+        exec: Some(|cmd, ctx, client, source, target, _, _| {
+            Box::pin(cmd_copy_mode_exec(cmd, ctx, client, source, target))
+        }),
     }
 };
-fn cmd_copy_mode_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_copy_mode_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let mut event = inv.event();
-    let source = inv.source().clone();
-    let target = inv.target().clone();
-    let c_owner = inv.client();
+    let mut event = invocation::event(cmd_ctx);
+    let source = source_target.clone();
+    let target = command_target.clone();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
     let mut s: Option<SessionRef> = None;
     let mut pane_owner = target.wp.upgrade().expect("copy-mode target pane");
@@ -160,5 +166,4 @@ fn cmd_copy_mode_exec<'a, 'ctx>(
         return ExecOutcome::ok();
     }
     ExecOutcome::ok()
-})
 }

@@ -1,15 +1,15 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_WINDOW};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_WINDOW, cmd, cmd_entry, cmd_entry_flag,
+};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_parse, args_string};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::options::options_set_number;
 use tiri_core::server_fn::{server_redraw_window_borders, server_status_window};
 use tiri_core::shared::abi::u_int;
+use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::window::winlink;
 use tiri_core::tmux::check_name;
 use tiri_core::window::Window;
@@ -36,20 +36,31 @@ pub static cmd_rename_window_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_rename_window_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, _| {
+            Box::pin(cmd_rename_window_exec(cmd, ctx, client, target, tc))
+        }),
     }
 };
-fn cmd_rename_window_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_rename_window_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
+    let target = command_target.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
-    let name = inv.format_single( args_string(args, 0 as u_int).unwrap_or(c""));
+    let name = invocation::format_single(
+        self_0,
+        cmd_ctx,
+        execution_client,
+        target_client,
+        command_target,
+        args_string(args, 0 as u_int).unwrap_or(c""),
+    );
     if !check_name(&name) {
-        inv.error( |out| {
+        invocation::error(self_0, execution_client, |out| {
             out.write_all(b"invalid window name: ")?;
             write_cstr(out, &*name)
         });
@@ -62,5 +73,4 @@ fn cmd_rename_window_exec<'a, 'ctx>(
     server_status_window((winlink_window(&wl).as_ref()).expect("live window"));
     drop(window);
     ExecOutcome::ok()
-})
 }

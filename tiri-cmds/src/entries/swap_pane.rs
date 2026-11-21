@@ -1,16 +1,15 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
+use crate::cmd::invocation::{self, ExecOutcome};
+use tiri_core::actions::Target;
 use tiri_core::arguments::{args_has, args_parse};
 use tiri_core::events::events_fire_window;
 use tiri_core::server_client::Client as _;
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::window::Window as _;
 
-use crate::shared::command::CMD_FIND_DEFAULT_MARKED;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::shared::command::{
+    CMD_FIND_DEFAULT_MARKED, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag,
+};
 use std::rc::Rc;
 use tiri_core::server_fn::server_redraw_window;
 use tiri_core::shared::abi::u_char;
@@ -38,17 +37,20 @@ pub static cmd_swap_pane_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_swap_pane_exec),
+        exec: Some(|cmd, _, client, source, target, _, _| {
+            Box::pin(cmd_swap_pane_exec(cmd, client, source, target))
+        }),
     }
 };
-fn cmd_swap_pane_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
+async fn cmd_swap_pane_exec(
+    self_0: &cmd,
+    execution_client: &ClientWeak,
+    source_target: &Target,
+    command_target: &Target,
+) -> ExecOutcome {
     let args = cmd_get_args(self_0);
-    let source = inv.source().clone();
-    let target = inv.target().clone();
+    let source = source_target.clone();
+    let target = command_target.clone();
     let mut src_idx: ::core::ffi::c_int = 0;
     let mut dst_idx: ::core::ffi::c_int = 0;
     let dst_window_owner = target.w.upgrade().expect("live swap target window");
@@ -140,7 +142,9 @@ fn cmd_swap_pane_exec<'a, 'ctx>(
                 if let Some(reason) = refused {
                     src_pane_owner.reparent(&src_window_owner);
                     dst_pane_owner.reparent(&dst_window_owner);
-                    inv.error( |out| out.write_all(reason.to_bytes()));
+                    invocation::error(self_0, execution_client, |out| {
+                        out.write_all(reason.to_bytes())
+                    });
                     return ExecOutcome::err();
                 }
             }
@@ -209,5 +213,4 @@ fn cmd_swap_pane_exec<'a, 'ctx>(
     drop(src_window_owner);
     drop(dst_window_owner);
     result
-})
 }

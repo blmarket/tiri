@@ -1,21 +1,19 @@
-use crate::cmd::invocation::{ExecOutcome, Invocation};
-use std::future::Future;
-use std::pin::Pin;
 use crate::cmd::cmd_get_args;
-use crate::shared::command::CMD_AFTERHOOK;
-use crate::shared::command::{CMD_FIND_PANE, CMD_FIND_SESSION};
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag};
+use crate::cmd::invocation::{self, ExecOutcome};
+use crate::shared::command::{
+    CMD_AFTERHOOK, CMD_FIND_PANE, CMD_FIND_SESSION, cmd, cmd_entry, cmd_entry_flag,
+};
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{args_get, args_has, args_parse};
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::{
     format_add, format_create, format_defaults, format_expand_cstring, format_true,
 };
 use tiri_core::shared::abi::{u_char, u_int};
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::format::FORMAT_NONE;
 use tiri_core::shared::session::SessionRef;
-use tiri_core::shared::sort::sort_criteria;
-use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END};
+use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END, sort_criteria};
 use tiri_core::shared::window::winlink;
 use tiri_core::sort::{sort_get_winlinks, sort_get_winlinks_session, sort_order_from_string};
 
@@ -42,18 +40,21 @@ pub static cmd_list_windows_entry: cmd_entry = {
             flags: 0 as ::core::ffi::c_int,
         },
         flags: CMD_AFTERHOOK,
-        exec: Some(cmd_list_windows_exec),
+        exec: Some(|cmd, ctx, client, _, target, _, _| {
+            Box::pin(cmd_list_windows_exec(cmd, ctx, client, target))
+        }),
     }
 };
-fn cmd_list_windows_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-    let queue_client = inv.client();
+async fn cmd_list_windows_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &ClientWeak,
+    command_target: &Target,
+) -> ExecOutcome {
+    let queue_client = execution_client.upgrade();
     let args = cmd_get_args(self_0);
-    let target = inv.target().clone();
-    let c_owner = inv.client();
+    let target = command_target.clone();
+    let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
     let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
     let mut s: Option<SessionRef> = None;
@@ -70,7 +71,9 @@ fn cmd_list_windows_exec<'a, 'ctx>(
         == SORT_END as ::core::ffi::c_int as ::core::ffi::c_uint
         && args_has(args, 'O' as i32 as u_char) != 0
     {
-        inv.error( |out| out.write_all(b"invalid sort order"));
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"invalid sort order")
+        });
         return ExecOutcome::err();
     }
     sort_crit.reversed = args_has(args, 'r' as i32 as u_char);
@@ -85,7 +88,7 @@ fn cmd_list_windows_exec<'a, 'ctx>(
             c"#{window_index}: #{window_name}#{window_raw_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] [layout #{window_layout}] #{window_id}#{?window_active, (active),}",
         )
     };
-    let cf = inv.format();
+    let cf = invocation::format(self_0, cmd_ctx, execution_client);
     let template = args_get(args, 'F' as i32 as u_char).unwrap_or(default_template);
     n = u_int::try_from(winlinks.len()).expect("too many winlinks to list");
     i = 0 as u_int;
@@ -107,11 +110,10 @@ fn cmd_list_windows_exec<'a, 'ctx>(
         format_defaults(ft, c.as_ref(), s.as_ref(), wl.clone(), None);
         if filter.is_none_or(|filter| format_true(&format_expand_cstring(ft, filter))) {
             let line = format_expand_cstring(ft, template);
-            inv.print( |out| write_cstr(out, &*line));
+            invocation::print(execution_client, |out| write_cstr(out, &*line));
         }
         drop(ft_owner);
         i = i.wrapping_add(1);
     }
     ExecOutcome::ok()
-})
 }

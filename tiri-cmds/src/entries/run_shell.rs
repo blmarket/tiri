@@ -1,17 +1,16 @@
 use crate::arguments::{args_command_state, args_make_commands, args_make_commands_prepare};
 use crate::cmd::cmd_get_args;
-use crate::cmd::invocation::{ExecOutcome, Invocation};
+use crate::cmd::invocation::{self, ExecOutcome};
 use crate::cmd::parse::cmd_parse_error_uppercase_first;
-use crate::shared::command::CMD_FIND_CANFAIL;
-use crate::shared::command::CMD_FIND_PANE;
-use crate::shared::command::{cmd, cmd_entry, cmd_entry_flag, cmd_list};
+use crate::shared::command::{
+    CMD_FIND_CANFAIL, CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag, cmd_list,
+};
 use std::ffi::{CStr, CString};
 use std::future::Future;
 use std::os::unix::process::ExitStatusExt;
-use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
-use tiri_core::actions::Context;
+use tiri_core::actions::{Context, Target};
 use tiri_core::arguments::{
     ARGS_PARSE_COMMANDS_OR_STRING, ARGS_PARSE_STRING, ArgsParseError, args, args_count, args_get,
     args_has, args_parse, args_parse_type, args_string,
@@ -23,7 +22,7 @@ use tiri_core::job::job_run;
 use tiri_core::server_client::Client as _;
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{time_t, u_char, u_int};
-use tiri_core::shared::client::ClientRef;
+use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::event::Timer;
 use tiri_core::shared::job::{JOB_NOWAIT, JOB_SHOWSTDERR, JobCompletion, job};
 use tiri_core::shared::pane::window_pane;
@@ -68,7 +67,9 @@ pub static cmd_run_shell_entry: cmd_entry = {
             flags: CMD_FIND_CANFAIL,
         },
         flags: 0 as ::core::ffi::c_int,
-        exec: Some(cmd_run_shell_exec),
+        exec: Some(|cmd, ctx, client, _, target, tc, event| {
+            Box::pin(cmd_run_shell_exec(cmd, ctx, client, target, tc, event))
+        }),
     }
 };
 
@@ -125,143 +126,163 @@ fn cmd_run_shell_status_message(cmd: &CStr, suffix: &[u8], code: ::core::ffi::c_
     CString::new(message).expect("run-shell command and status text contain no NUL")
 }
 
-fn cmd_run_shell_exec<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-) -> Pin<Box<dyn Future<Output = ExecOutcome> + 'a>> {
-    Box::pin(async move {
-        let args = cmd_get_args(self_0);
-        let c_owner = inv.client();
-        let tc_owner = inv.target_client();
-        let session = RunShellSession(inv.target().session_handle());
-        let pane_owner = inv.target().pane_handle();
-        let mut tv = Duration::ZERO;
-        let wait: ::core::ffi::c_int =
-            (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
-        let delay = match args_get(args, 'd' as i32 as u_char) {
-            Some(delay) => {
-                let (d, end) = strtod(delay);
-                if !end.is_empty() {
-                    inv.error(|out| {
-                        out.write_all(b"invalid delay time: ")?;
-                        write_cstr(out, delay)
-                    });
-                    return ExecOutcome::err();
-                }
-                Some(d)
+async fn cmd_run_shell_exec(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    command_target: &Target,
+    target_client: &ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+) -> ExecOutcome {
+    let args = cmd_get_args(self_0);
+    let c_owner = execution_client.upgrade();
+    let tc_owner = target_client.upgrade();
+    let session = RunShellSession(command_target.session_handle());
+    let pane_owner = command_target.pane_handle();
+    let mut tv = Duration::ZERO;
+    let wait: ::core::ffi::c_int =
+        (args_has(args, 'b' as i32 as u_char) == 0) as ::core::ffi::c_int;
+    let delay = match args_get(args, 'd' as i32 as u_char) {
+        Some(delay) => {
+            let (d, end) = strtod(delay);
+            if !end.is_empty() {
+                invocation::error(self_0, execution_client, |out| {
+                    out.write_all(b"invalid delay time: ")?;
+                    write_cstr(out, delay)
+                });
+                return ExecOutcome::err();
             }
-            None if args_count(args) == 0 as u_int => {
-                return ExecOutcome::ok();
-            }
-            None => None,
-        };
-        let cwd = if args_has(args, 'c' as i32 as u_char) != 0 {
-            args_get(args, 'c' as i32 as u_char).map(|cwd| inv.format_single(cwd))
-        } else {
-            ClientRef::working_directory(c_owner.as_ref(), session.0.as_ref())
-        };
-        let cwd = cwd.expect("shell working directory");
-        let mut command = None;
-        let mut prepared = None;
-        if args_has(args, 'C' as i32 as u_char) == 0 {
-            if let Some(cmd) = args_string(args, 0 as u_int) {
-                let mut ft_owner = inv.format_from_target();
-                let ft = &mut *ft_owner;
-                let mut i: u_int = 1;
-                while i < args_count(args) {
-                    let key = format_message_with(|out| write!(out, "{}", i));
-                    format_add(ft, &key, |out| write_cstr(out, args_string(args, i)));
-                    i = i.wrapping_add(1);
-                }
-                command = Some(format_expand_cstring(ft, cmd));
-                drop(ft_owner);
-            }
-        } else {
-            prepared = Some(args_make_commands_prepare(
-                self_0,
-                inv,
-                0 as u_int,
-                None,
-                wait,
-                1 as ::core::ffi::c_int,
-            ));
+            Some(d)
         }
-        let pane_id = pane_owner
-            .as_ref()
-            .filter(|_| args_has(args, b't') != 0)
-            .map_or(-1, |pane| pane.id() as i32);
-        let (client, mut flags) = if wait != 0 {
-            drop(tc_owner);
-            (c_owner, 0)
-        } else {
-            drop(c_owner);
-            (tc_owner, JOB_NOWAIT)
-        };
-        if args_has(args, b'E') != 0 {
-            flags |= JOB_SHOWSTDERR;
-        }
-        drop(pane_owner);
-        if let Some(d) = delay {
-            if (0.0..time_t::MAX as f64).contains(&d) {
-                tv = Duration::from_secs(d as u64)
-                    + Duration::from_micros((d.fract() * 1_000_000.0) as u64);
-            }
-        }
-        let start = move |inv: Option<&Invocation<'_>>| {
-            if let Some(mut state) = prepared {
-                return run_prepared_commands(&mut state, client.as_ref(), inv);
-            }
-            let Some(command) = command else {
-                return RunShellTimer::None;
-            };
-            let job = job_run(
-                Some(&command),
-                &Vec::new(),
-                None,
-                session.0.as_ref(),
-                Some(&cwd),
-                None,
-                None,
-                None,
-                flags,
-                -1,
-                -1,
-            );
-            if job.is_empty() {
-                if let Some(inv) = inv {
-                    inv.error(|out| {
-                        out.write_all(b"failed to run command: ")?;
-                        write_cstr(out, command.as_c_str())
-                    });
-                } else {
-                    status_message_set(client.as_ref(), -1, 1, 0, 0, |out| {
-                        out.write_all(b"failed to run command: ")?;
-                        write_cstr(out, command.as_c_str())
-                    });
-                }
-                return RunShellTimer::None;
-            }
-            RunShellTimer::Job(
-                job,
-                Box::new(move |completion| {
-                    cmd_run_shell_callback(completion, &command, client.as_ref(), pane_id, flags);
-                    drop(session);
-                }),
-            )
-        };
-        if wait == 0 {
-            tiri_core::reactor::background_timer(tv, move || {
-                if let RunShellTimer::Job(job, callback) = start(None) {
-                    job.try_borrow_mut()
-                        .expect("newly registered job")
-                        .completecb = Some(callback);
-                }
-            })
-            .expect("arm background run-shell delay");
+        None if args_count(args) == 0 as u_int => {
             return ExecOutcome::ok();
         }
-        cmd_run_shell_wait(self_0, inv, start, tv).await
-    })
+        None => None,
+    };
+    let cwd = if args_has(args, 'c' as i32 as u_char) != 0 {
+        args_get(args, 'c' as i32 as u_char).map(|cwd| {
+            invocation::format_single(
+                self_0,
+                cmd_ctx,
+                execution_client,
+                target_client,
+                command_target,
+                cwd,
+            )
+        })
+    } else {
+        ClientRef::working_directory(c_owner.as_ref(), session.0.as_ref())
+    };
+    let cwd = cwd.expect("shell working directory");
+    let mut command = None;
+    let mut prepared = None;
+    if args_has(args, 'C' as i32 as u_char) == 0 {
+        if let Some(cmd) = args_string(args, 0 as u_int) {
+            let mut ft_owner = invocation::format_from_target(
+                self_0,
+                cmd_ctx,
+                execution_client,
+                target_client,
+                command_target,
+            );
+            let ft = &mut *ft_owner;
+            let mut i: u_int = 1;
+            while i < args_count(args) {
+                let key = format_message_with(|out| write!(out, "{}", i));
+                format_add(ft, &key, |out| write_cstr(out, args_string(args, i)));
+                i = i.wrapping_add(1);
+            }
+            command = Some(format_expand_cstring(ft, cmd));
+            drop(ft_owner);
+        }
+    } else {
+        prepared = Some(args_make_commands_prepare(
+            self_0,
+            cmd_ctx,
+            execution_client,
+            command_target,
+            target_client,
+            0 as u_int,
+            None,
+            wait,
+            1 as ::core::ffi::c_int,
+        ));
+    }
+    let pane_id = pane_owner
+        .as_ref()
+        .filter(|_| args_has(args, b't') != 0)
+        .map_or(-1, |pane| pane.id() as i32);
+    let (client, mut flags) = if wait != 0 {
+        drop(tc_owner);
+        (c_owner, 0)
+    } else {
+        drop(c_owner);
+        (tc_owner, JOB_NOWAIT)
+    };
+    if args_has(args, b'E') != 0 {
+        flags |= JOB_SHOWSTDERR;
+    }
+    drop(pane_owner);
+    if let Some(d) = delay {
+        if (0.0..time_t::MAX as f64).contains(&d) {
+            tv = Duration::from_secs(d as u64)
+                + Duration::from_micros((d.fract() * 1_000_000.0) as u64);
+        }
+    }
+    let start = move |inv: Option<(&cmd, &ClientWeak)>| {
+        if let Some(mut state) = prepared {
+            return run_prepared_commands(&mut state, client.as_ref(), inv);
+        }
+        let Some(command) = command else {
+            return RunShellTimer::None;
+        };
+        let job = job_run(
+            Some(&command),
+            &Vec::new(),
+            None,
+            session.0.as_ref(),
+            Some(&cwd),
+            None,
+            None,
+            None,
+            flags,
+            -1,
+            -1,
+        );
+        if job.is_empty() {
+            if let Some((cmd_ref, client)) = inv {
+                invocation::error(cmd_ref, client, |out| {
+                    out.write_all(b"failed to run command: ")?;
+                    write_cstr(out, command.as_c_str())
+                });
+            } else {
+                status_message_set(client.as_ref(), -1, 1, 0, 0, |out| {
+                    out.write_all(b"failed to run command: ")?;
+                    write_cstr(out, command.as_c_str())
+                });
+            }
+            return RunShellTimer::None;
+        }
+        RunShellTimer::Job(
+            job,
+            Box::new(move |completion| {
+                cmd_run_shell_callback(completion, &command, client.as_ref(), pane_id, flags);
+                drop(session);
+            }),
+        )
+    };
+    if wait == 0 {
+        tiri_core::reactor::background_timer(tv, move || {
+            if let RunShellTimer::Job(job, callback) = start(None) {
+                job.try_borrow_mut()
+                    .expect("newly registered job")
+                    .completecb = Some(callback);
+            }
+        })
+        .expect("arm background run-shell delay");
+        return ExecOutcome::ok();
+    }
+    cmd_run_shell_wait(self_0, cmd_ctx, execution_client, on_event, start, tv).await
 }
 
 enum RunShellTimer {
@@ -270,10 +291,12 @@ enum RunShellTimer {
     Commands(Rc<cmd_list>),
 }
 
-async fn cmd_run_shell_wait<'a, 'ctx>(
-    self_0: &'a cmd,
-    inv: &'a mut Invocation<'ctx>,
-    start: impl FnOnce(Option<&Invocation<'_>>) -> RunShellTimer,
+async fn cmd_run_shell_wait(
+    self_0: &cmd,
+    cmd_ctx: &Context,
+    execution_client: &mut ClientWeak,
+    on_event: &mut invocation::HandleEvent<'_>,
+    start: impl FnOnce(Option<(&cmd, &ClientWeak)>) -> RunShellTimer,
     delay: Duration,
 ) -> ExecOutcome {
     let (elapsed, delayed) = tiri_core::tiri_rt::oneshot::channel();
@@ -281,13 +304,13 @@ async fn cmd_run_shell_wait<'a, 'ctx>(
         let _ = elapsed.send(());
     })
     .expect("arm run-shell delay");
-    inv.suspend(self_0);
+    on_event(cmd_ctx, execution_client, invocation::CommandEvent::Suspend);
     if delayed.await.is_none() {
         drop(start);
         return std::future::pending().await;
     }
     drop(timer);
-    match start(Some(inv)) {
+    match start(Some((self_0, execution_client))) {
         RunShellTimer::None => ExecOutcome::ok(),
         RunShellTimer::Commands(commands) => ExecOutcome::commands(commands),
         RunShellTimer::Job(job, callback) => {
@@ -325,7 +348,7 @@ fn cmd_run_shell_completion(
 fn run_prepared_commands(
     state: &mut args_command_state,
     c: Option<&ClientRef>,
-    inv: Option<&Invocation<'_>>,
+    inv: Option<(&cmd, &ClientWeak)>,
 ) -> RunShellTimer {
     match args_make_commands(state, &Vec::new()) {
         Err(mut error) => {
@@ -333,8 +356,8 @@ fn run_prepared_commands(
                 cmd_parse_error_uppercase_first(&mut error);
             }
             let error = error.as_deref();
-            if let Some(inv) = inv {
-                inv.error(|out| write_cstr(out, error));
+            if let Some((command, client)) = inv {
+                invocation::error(command, client, |out| write_cstr(out, error));
             } else {
                 status_message_set(
                     c,
@@ -415,8 +438,8 @@ fn cmd_run_shell_callback(
 #[cfg(feature = "test-support")]
 pub mod run_shell_tests {
     use super::{
-        ClientRef, Duration, ExitStatusExt, Future, Invocation, JobCompletion, Pin, Rc,
-        RunShellTimer, Weak, cmd, cmd_run_shell_callback, cmd_run_shell_completion,
+        ClientRef, Duration, ExitStatusExt, JobCompletion, Rc,
+        RunShellTimer, Weak, cmd_run_shell_callback, cmd_run_shell_completion,
         cmd_run_shell_wait,
     };
     use crate::cmd::invocation::ExecOutcome;
@@ -433,7 +456,7 @@ pub mod run_shell_tests {
     fn append_flag(owner: Option<&ClientRef>) -> Rc<Cell<bool>> {
         let ran = Rc::new(Cell::new(false));
         let flag = ran.clone();
-        spawn_invocation(owner, move |_, _| {
+        spawn_invocation(owner, move |_, _, _, _, _, _, _| {
             Box::pin(async move {
                 flag.set(true);
                 ExecOutcome::ok()
@@ -452,11 +475,13 @@ pub mod run_shell_tests {
         });
         let item = spawn_invocation(
             Some(owner),
-            move |cmd_ref: &cmd,
-                  inv: &mut Invocation<'_>|
-                  -> Pin<Box<dyn Future<Output = ExecOutcome> + '_>> {
+            move |_, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(async move {
-                    inv.suspend(cmd_ref);
+                    on_event(
+                        cmd_ctx,
+                        execution_client,
+                        crate::cmd::invocation::CommandEvent::Suspend,
+                    );
                     completed.await
                 })
             },
@@ -475,10 +500,10 @@ pub mod run_shell_tests {
     pub fn a_zero_delay_runs_the_timer_body_one_runtime_turn_later() {
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
-            let head = spawn_invocation(None, |cmd_ref, inv| {
+            let head = spawn_invocation(None, |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(cmd_run_shell_wait(
                     cmd_ref,
-                    inv,
+                    cmd_ctx, execution_client, on_event,
                     |_| RunShellTimer::None,
                     Duration::ZERO,
                 ))
@@ -499,10 +524,10 @@ pub mod run_shell_tests {
         {
             let delay = Duration::from_millis(50);
             let start = Instant::now();
-            let head = spawn_invocation(None, move |cmd_ref, inv| {
+            let head = spawn_invocation(None, move |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(cmd_run_shell_wait(
                     cmd_ref,
-                    inv,
+                    cmd_ctx, execution_client, on_event,
                     |_| RunShellTimer::None,
                     delay,
                 ))
@@ -529,10 +554,10 @@ pub mod run_shell_tests {
             let owner = clients::with_queue();
             let other = clients::with_queue();
             let captured = other.clone();
-            let head = spawn_invocation(Some(&owner), move |cmd_ref, inv| {
+            let head = spawn_invocation(Some(&owner), move |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(cmd_run_shell_wait(
                     cmd_ref,
-                    inv,
+                    cmd_ctx, execution_client, on_event,
                     move |_| {
                         drop(captured);
                         RunShellTimer::None
