@@ -18,7 +18,8 @@ use tiri_core::events_payload::{
 };
 use tiri_core::format::bytes::{format_message_with, write_cstr};
 use tiri_core::format::{format_create_from_state, format_single_from_state_cstring};
-use tiri_core::hooks::{GlobalHookState, HookCommandContext, hooks_fire_command, set_global_hook_state};
+use tiri_core::hooks::{HookCommandContext, hooks_fire_command};
+use tiri_core::reactor::ServerCommand;
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{time_t, u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
@@ -97,6 +98,7 @@ pub struct Invocation<'ctx> {
     control_flags: i32,
     hooks: Vec<(ProgramRef, Context)>,
     suspended: &'ctx Cell<bool>,
+    server_command: Option<Rc<ServerCommand>>,
 }
 
 impl<'ctx> Invocation<'ctx> {
@@ -108,7 +110,7 @@ impl<'ctx> Invocation<'ctx> {
         suspended: &'ctx Cell<bool>,
     ) -> Self {
         let (file, line) = cmd_get_source(cmd_ref);
-        Self {
+        let mut inv = Self {
             context,
             id: next_invocation_id(),
             action_name: cmd_get_entry(cmd_ref).name,
@@ -121,7 +123,10 @@ impl<'ctx> Invocation<'ctx> {
             control_flags,
             hooks: Vec::new(),
             suspended,
-        }
+            server_command: None,
+        };
+        inv.track_server_command();
+        inv
     }
 
     pub fn context(&self) -> &Context {
@@ -282,9 +287,7 @@ impl<'ctx> Invocation<'ctx> {
         self.lent_client = None;
         self.guard(c"end");
         self.suspended.set(true);
-        if self.context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0 {
-            set_global_hook_state(Some(GlobalHookState::Suspended(self.hook_context())));
-        }
+        self.track_server_command();
     }
 
     pub fn is_suspended(&self) -> bool {
@@ -297,6 +300,16 @@ impl<'ctx> Invocation<'ctx> {
 
     pub(crate) fn lend_client(&mut self, lent: ClientWeak) {
         self.lent_client = Some(lent);
+        self.track_server_command();
+    }
+
+    fn track_server_command(&mut self) {
+        if self.context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0 {
+            self.server_command = Some(ServerCommand::track(
+                self.hook_context(),
+                self.is_suspended(),
+            ));
+        }
     }
 
     pub(crate) fn unlend_client(&mut self) {

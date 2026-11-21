@@ -1,3 +1,4 @@
+use crate::hooks::HookCommandContext;
 use crate::server_client::Client as _;
 use crate::shared::client::ClientRef;
 use std::cell::{Cell, RefCell};
@@ -184,24 +185,53 @@ impl CommandQueue {
     }
 }
 
+pub struct ServerCommand {
+    context: HookCommandContext,
+    suspended: bool,
+}
+
+impl ServerCommand {
+    pub fn hook_context(&self) -> &HookCommandContext {
+        &self.context
+    }
+
+    pub fn track(context: HookCommandContext, suspended: bool) -> Rc<Self> {
+        let command = Rc::new(Self { context, suspended });
+        SERVER_COMMANDS.with_borrow_mut(|server| server.current = Rc::downgrade(&command));
+        command
+    }
+}
+
+#[derive(Default)]
+struct ServerCommands {
+    queue: CommandQueue,
+    current: Weak<ServerCommand>,
+}
+
 thread_local! {
-    static SERVER_COMMANDS: RefCell<CommandQueue> = RefCell::default();
+    static SERVER_COMMANDS: RefCell<ServerCommands> = RefCell::default();
 }
 
 pub fn enqueue(client: Option<&ClientRef>, work: impl Future<Output = ()> + 'static) {
     if let Some(client) = client {
         client.enqueue(work);
     } else {
-        SERVER_COMMANDS.with_borrow_mut(|queue| queue.push(Box::pin(work)));
+        SERVER_COMMANDS.with_borrow_mut(|server| server.queue.push(Box::pin(work)));
     }
 }
 
-pub(crate) fn server_queue_is_ready() -> bool {
-    SERVER_COMMANDS.with_borrow(CommandQueue::is_ready)
+pub fn running_server_command() -> Option<Rc<ServerCommand>> {
+    SERVER_COMMANDS.with_borrow(|server| {
+        let command = server.current.upgrade()?;
+        if command.suspended && !server.queue.is_ready() {
+            return None;
+        }
+        Some(command)
+    })
 }
 
 pub(crate) fn drain_server_commands() -> bool {
-    let handle = SERVER_COMMANDS.with_borrow(CommandQueue::handle);
+    let handle = SERVER_COMMANDS.with_borrow(|server| server.queue.handle());
     handle.is_some_and(|handle| handle.drain())
 }
 

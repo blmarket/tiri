@@ -14,7 +14,6 @@ use tiri_core::arguments::args_get;
 use tiri_core::cfg::cfg_finished;
 use tiri_core::control::next_control_guard_stamp;
 use tiri_core::format::bytes::{format_message_with, write_cstr};
-use tiri_core::hooks::{GlobalHookState, set_global_hook_state};
 use tiri_core::key_string::key_string_format;
 use tiri_core::log::{log_bytes, log_debug, log_get_level};
 use tiri_core::server::server_add_message;
@@ -117,16 +116,6 @@ fn add_command_message(c_owner: Option<&ClientRef>, event: Option<&key_event>, c
     }
 }
 
-struct GlobalHookClear(bool);
-
-impl Drop for GlobalHookClear {
-    fn drop(&mut self) {
-        if self.0 {
-            set_global_hook_state(None);
-        }
-    }
-}
-
 async fn run_one(cmd_ref: &cmd, context: &mut Context) -> CmdResult {
     let exec = cmd_get_entry(cmd_ref)
         .exec
@@ -161,8 +150,6 @@ where
     }
     drop(saved_client);
 
-    let is_global = context.flags & tiri_core::actions::GLOBAL_HOOK_CONTEXT != 0;
-    let mut clear_global = GlobalHookClear(is_global);
     let guard_stamp = next_control_guard_stamp();
     let control_flags = i32::from(context.flags & CMDQ_STATE_CONTROL != 0);
     let suspended = std::cell::Cell::new(false);
@@ -174,17 +161,11 @@ where
         control_flags,
         &suspended,
     );
-    if is_global {
-        set_global_hook_state(Some(GlobalHookState::Running(inv.hook_context())));
-    }
     inv.guard(c"begin");
 
     if inv.context().client.upgrade().is_none() {
         let lent = cmd_find_client(Some(&inv), None, 1);
         inv.lend_client(lent.as_ref().map_or_else(std::rc::Weak::new, Rc::downgrade));
-        if is_global {
-            set_global_hook_state(Some(GlobalHookState::Running(inv.hook_context())));
-        }
     }
     let execution_client = inv.client_weak();
 
@@ -255,10 +236,6 @@ where
         }
         let hooks = inv.take_hooks();
         drop(inv);
-        if is_global {
-            clear_global.0 = false;
-            set_global_hook_state(None);
-        }
         for (program, hook_ctx) in hooks {
             let _ = run(program, hook_ctx).await;
         }
@@ -273,10 +250,6 @@ where
     let hooks = inv.take_hooks();
     drop(inv);
 
-    if is_global {
-        clear_global.0 = false;
-        set_global_hook_state(None);
-    }
     if was_parked {
         if let Some(tail) = outcome.tail {
             let prev = std::mem::replace(&mut context.client, tail_client);
@@ -381,7 +354,7 @@ mod lifecycle_tests {
     use crate::cmd::invocation::ExecOutcome;
     use std::cell::{Cell, RefCell};
     use std::rc::{Rc, Weak};
-    use tiri_core::hooks::running_hook_context;
+    use tiri_core::reactor::running_server_command;
 
     pub(super) struct SetOnDrop(pub(super) Rc<Cell<bool>>);
     impl Drop for SetOnDrop {
@@ -410,7 +383,7 @@ mod lifecycle_tests {
         let observed = ran.clone();
         let item = spawn_invocation(None, move |_, _| {
             Box::pin(async move {
-                assert!(running_hook_context().is_some());
+                assert!(running_server_command().is_some());
                 observed.set(true);
                 ExecOutcome::ok()
             })
@@ -418,7 +391,7 @@ mod lifecycle_tests {
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(item.upgrade().is_none());
-        assert!(running_hook_context().is_none());
+        assert!(running_server_command().is_none());
     }
 
     #[test]
@@ -430,7 +403,7 @@ mod lifecycle_tests {
             Box::pin(async move {
                 append_recording(&inner_trace, "inserted");
                 assert!(inner_trace.borrow().is_empty());
-                assert!(running_hook_context().is_some());
+                assert!(running_server_command().is_some());
                 ExecOutcome::ok()
             })
         });
@@ -450,7 +423,7 @@ mod suspend_tests {
     use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::{Rc, Weak};
-    use tiri_core::hooks::running_hook_context;
+    use tiri_core::reactor::running_server_command;
     use tiri_core::tiri_rt::oneshot::channel;
 
     type Trace = Rc<RefCell<Vec<&'static str>>>;
@@ -482,7 +455,7 @@ mod suspend_tests {
         tx.send(()).unwrap();
         assert!(trace.borrow().is_empty());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_some());
+        assert!(running_server_command().is_some());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(next.upgrade().is_none());
@@ -521,24 +494,24 @@ mod suspend_tests {
         let head = spawn_invocation(None, move |cmd_ref, inv| {
             Box::pin(async move {
                 inv.suspend(cmd_ref);
-                assert!(running_hook_context().is_none(), "first poll");
+                assert!(running_server_command().is_none(), "first poll");
                 assert_eq!(rx.await, Some(()));
-                assert!(running_hook_context().is_none(), "body");
+                assert!(running_server_command().is_none(), "body");
                 let _ = inv.flags();
                 body.set(true);
                 ExecOutcome::ok()
             })
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert!(running_hook_context().is_none());
+        assert!(running_server_command().is_none());
         tx.send(()).unwrap();
         assert!(!ran.get());
         assert!(head.upgrade().is_some());
-        assert!(running_hook_context().is_some());
+        assert!(running_server_command().is_some());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
         assert!(head.upgrade().is_none());
-        assert!(running_hook_context().is_none());
+        assert!(running_server_command().is_none());
     }
 
     #[test]
@@ -797,7 +770,7 @@ pub mod client_queue_tests {
                         let cmd_val = dummy_cmd();
                         let _ = run_with_exec(&cmd_val, ctx, move |c, child_inv| {
                             Box::pin(async move {
-                                assert!(tiri_core::hooks::running_hook_context().is_some());
+                                assert!(tiri_core::reactor::running_server_command().is_some());
                                 let (waiter, future) = TestWaiter::pair(child_inv.owning_client());
                                 *inserted.borrow_mut() = Some(waiter);
                                 child_inv.suspend(c);

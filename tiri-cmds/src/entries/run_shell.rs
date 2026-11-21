@@ -424,7 +424,7 @@ pub mod run_shell_tests {
     use std::cell::Cell;
     use std::process::ExitStatus;
     use std::time::Instant;
-    use tiri_core::hooks::running_hook_context;
+    use tiri_core::reactor::running_server_command;
     use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
     use tiri_core::server_client::queue_test_clients::return_value;
@@ -485,9 +485,9 @@ pub mod run_shell_tests {
             });
             let ran = append_flag(None);
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-            assert!(running_hook_context().is_none(), "the head is suspended");
+            assert!(running_server_command().is_none(), "the head is suspended");
             runtime.poll(Some(Duration::ZERO)).unwrap();
-            assert!(running_hook_context().is_none());
+            assert!(running_server_command().is_none());
             assert!(head.upgrade().is_none());
             assert!(ran.get());
         }
@@ -509,14 +509,14 @@ pub mod run_shell_tests {
             });
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             runtime.poll(Some(Duration::ZERO)).unwrap();
-            assert!(running_hook_context().is_none());
+            assert!(running_server_command().is_none());
             while head.upgrade().is_some() {
                 assert!(start.elapsed() < Duration::from_secs(5));
                 runtime.poll(Some(Duration::from_millis(100))).unwrap();
                 runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             }
             assert!(start.elapsed() >= delay);
-            assert!(running_hook_context().is_none());
+            assert!(running_server_command().is_none());
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(head.upgrade().is_none());
         }

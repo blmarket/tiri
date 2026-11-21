@@ -22,7 +22,7 @@ use crate::options::{
     options_hook_fired, options_search, options_set_string, options_table, OptionsScope,
     OPTIONS_TABLE_IS_HOOK,
 };
-use crate::reactor::enqueue;
+use crate::reactor::{enqueue, running_server_command};
 use crate::server_client::Client as _;
 use crate::shared::client::{ClientRef, ClientWeak};
 use crate::shared::events::{event_payload, events_callback, EventPayloadIdentity, EventSinkId};
@@ -52,29 +52,6 @@ impl Clone for HookCommandContext {
             source: self.source.clone(),
         }
     }
-}
-
-pub enum GlobalHookState {
-    Running(HookCommandContext),
-    Suspended(HookCommandContext),
-}
-
-impl GlobalHookState {
-    fn running_context(&self) -> Option<&HookCommandContext> {
-        match self {
-            Self::Running(ctx) => Some(ctx),
-            Self::Suspended(ctx) if crate::reactor::server_queue_is_ready() => Some(ctx),
-            Self::Suspended(_) => None,
-        }
-    }
-}
-
-pub fn set_global_hook_state(state: Option<GlobalHookState>) {
-    GLOBAL_HOOK_STATE.replace(state);
-}
-
-pub fn running_hook_context() -> Option<HookCommandContext> {
-    GLOBAL_HOOK_STATE.with_borrow(|slot| slot.as_ref()?.running_context().cloned())
 }
 
 #[derive(Default)]
@@ -109,9 +86,6 @@ pub struct hooks_data<'a> {
 thread_local! {
     static HOOK_EVENTS: std::cell::RefCell<HooksEvents> = const {
         std::cell::RefCell::new(HooksEvents { events: Vec::new() })
-    };
-    static GLOBAL_HOOK_STATE: std::cell::RefCell<Option<GlobalHookState>> = const {
-        std::cell::RefCell::new(None)
     };
 }
 
@@ -390,12 +364,7 @@ fn hooks_event_cb(name: &CStr, payload: &mut event_payload) {
     ) {
         return;
     }
-    let suppress = GLOBAL_HOOK_STATE.with_borrow(|slot| {
-        slot.as_ref()
-            .and_then(GlobalHookState::running_context)
-            .is_some_and(|ctx| ctx.flags & NO_HOOKS != 0)
-    });
-    if suppress {
+    if running_server_command().is_some_and(|cmd| cmd.hook_context().flags & NO_HOOKS != 0) {
         return;
     }
     let tasks = hooks_collect_event(std::rc::Weak::new(), None, name, ep, None, 0);
@@ -489,10 +458,10 @@ fn hooks_monitor_hook_cb(
     {
         return;
     }
-    let active = running_hook_context();
+    let active = running_server_command();
     for (program, context) in hooks_collect_event(
         std::rc::Weak::new(),
-        active.as_ref(),
+        active.as_ref().map(|cmd| cmd.hook_context()),
         name,
         payload,
         Some(scope.clone()),

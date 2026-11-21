@@ -10,8 +10,8 @@ mod queue;
 mod streams;
 mod tasks;
 mod timers;
-pub use queue::enqueue;
-pub(crate) use queue::{CommandQueue, drain_server_commands, server_queue_is_ready};
+pub use queue::{ServerCommand, enqueue, running_server_command};
+pub(crate) use queue::{CommandQueue, drain_server_commands};
 use std::os::fd::BorrowedFd;
 pub(crate) use streams::StreamState;
 pub use streams::{
