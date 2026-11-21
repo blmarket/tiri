@@ -161,7 +161,6 @@ where
     let control_flags = i32::from(context.flags & CMDQ_STATE_CONTROL != 0);
     let suspended = std::cell::Cell::new(false);
     let mut was_parked = false;
-    let id = invocation::next_invocation_id();
     let mut hooks = Vec::new();
     let mut client = context.client.clone();
     let track = |ctx: &Context, client: &ClientWeak, suspended| {
@@ -211,7 +210,7 @@ where
                     out.write_all(b"after-")?;
                     write_cstr(out, entry.name)
                 });
-                invocation::collect_hook(hooks, id, cmd_ref, ctx, client, Some(&fs), &name);
+                invocation::collect_hook(hooks, cmd_ref, ctx, client, Some(&fs), &name);
             }
         }
     };
@@ -222,7 +221,6 @@ where
                     CommandEvent::Hook(fs, name) => {
                         invocation::collect_hook(
                             &mut hooks,
-                            id,
                             cmd_ref,
                             ctx,
                             client,
@@ -265,7 +263,6 @@ where
             let fs = invocation::hook_target(context, &target, &context.client);
             invocation::collect_hook(
                 &mut hooks,
-                id,
                 cmd_ref,
                 context,
                 &context.client,

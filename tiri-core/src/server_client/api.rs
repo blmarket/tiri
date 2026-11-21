@@ -204,10 +204,6 @@ pub trait Client {
     fn has_input_fd(&self) -> bool;
     /// Capture terminal attributes before attaching; retain the existing fatal error policy.
     fn capture_termios(&self) -> termios;
-    /// Reserve nesting before starting a source-file chain. Completion or
-    /// cancellation must explicitly balance a successful reservation.
-    fn enter_source_file(&self, limit: u32) -> Option<u32>;
-    fn leave_source_file(&self) -> u32;
 
     /// Attachment accounting excludes suspended, dead and exiting clients.
     fn counts_as_attached(&self) -> bool;
@@ -805,19 +801,6 @@ impl Client for ClientRef {
     fn has_input_fd(&self) -> bool {
         self.borrow().fd.is_some()
     }
-    fn enter_source_file(&self, limit: u32) -> Option<u32> {
-        let mut state = self.borrow_mut();
-        if state.source_file_depth >= limit {
-            return None;
-        }
-        state.source_file_depth = state.source_file_depth.wrapping_add(1);
-        Some(state.source_file_depth)
-    }
-    fn leave_source_file(&self) -> u32 {
-        let mut state = self.borrow_mut();
-        state.source_file_depth = state.source_file_depth.wrapping_sub(1);
-        state.source_file_depth
-    }
     fn capture_termios(&self) -> termios {
         let state = self.borrow();
         state
@@ -1366,17 +1349,4 @@ mod tests {
         }
     }
     use crate::shared::client::client;
-    use super::{Client};
-
-    #[test]
-    fn source_file_reservations_preserve_limit_and_explicit_completion() {
-        let owner = client::new();
-        assert_eq!(owner.enter_source_file(2), Some(1));
-        assert_eq!(owner.enter_source_file(2), Some(2));
-        assert_eq!(owner.enter_source_file(2), None);
-        assert_eq!(owner.leave_source_file(), 1);
-        assert_eq!(owner.enter_source_file(2), Some(2));
-        assert_eq!(owner.leave_source_file(), 1);
-        assert_eq!(owner.leave_source_file(), 0);
-    }
 }

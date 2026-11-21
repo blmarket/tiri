@@ -1,7 +1,6 @@
 use crate::cmd::cmd_get_args;
 use crate::cmd::find::TargetLookup as _;
 use crate::shared::command::{CMDQ_STATE_NOHOOKS, cmd, cmd_entry_flag};
-use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::future::Future;
 use std::pin::Pin;
@@ -66,18 +65,6 @@ impl ExecOutcome {
             })
         })
     }
-}
-
-thread_local! {
-    static NEXT_INVOCATION_ID: Cell<usize> = const { Cell::new(1) };
-}
-
-pub(super) fn next_invocation_id() -> usize {
-    NEXT_INVOCATION_ID.with(|cell| {
-        let id = cell.get();
-        cell.set(id.wrapping_add(1));
-        id
-    })
 }
 
 pub enum CommandEvent<'a> {
@@ -154,7 +141,6 @@ pub fn error(
 
 pub(super) fn collect_hook(
     hooks: &mut Vec<(ProgramRef, Context)>,
-    id: usize,
     command: &cmd,
     ctx: &Context,
     client: &ClientWeak,
@@ -199,7 +185,7 @@ pub(super) fn collect_hook(
             i = i.wrapping_add(1);
         }
     }
-    let tasks = hooks_fire_command(id, &hook_context(command, ctx, client), name, ep);
+    let tasks = hooks_fire_command(&hook_context(command, ctx, client), name, ep);
     hooks.extend(tasks);
 }
 
@@ -247,6 +233,7 @@ pub(super) fn hook_context(
 ) -> HookCommandContext {
     HookCommandContext {
         flags: ctx.flags,
+        source_file_depth: ctx.source_file_depth,
         event: event(ctx),
         format: format(command, ctx, client),
         source: command.file.clone().map(|file| (file, command.line)),

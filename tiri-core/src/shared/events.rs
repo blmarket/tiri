@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 /// Box-owned until `events_fire` consumes it. Sinks borrow the payload during
 /// dispatch; Drop releases items in key order before the target references.
 pub struct event_payload {
+    pub(crate) command_hook: bool,
     pub items: event_payload_tree,
     pub target: Target,
     pub target_pane: Option<std::rc::Rc<std::cell::RefCell<window_pane>>>,
@@ -134,14 +135,13 @@ impl EventPayloadValue {
 }
 
 pub enum EventPayloadIdentity {
-    CommandHook(usize),
     HookMonitor(usize),
 }
 
 impl EventPayloadIdentity {
     pub fn address(&self) -> usize {
         match self {
-            Self::CommandHook(address) | Self::HookMonitor(address) => *address,
+            Self::HookMonitor(address) => *address,
         }
     }
 }

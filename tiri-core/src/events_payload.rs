@@ -72,6 +72,7 @@ fn event_payload_set_item(ep: &mut event_payload, name: &CStr, value: EventPaylo
 
 pub fn event_payload_create() -> Box<event_payload> {
     Box::new(event_payload {
+        command_hook: false,
         target_pane: None,
         target_window: None,
         target_session: None,
@@ -442,6 +443,7 @@ mod tests {
     #[test]
     fn boxed_items_preserve_order_and_addresses_when_the_payload_moves() {
         let mut payload = event_payload {
+            command_hook: false,
             target_pane: None,
             target_window: None,
             target_session: None,

@@ -157,3 +157,36 @@ fn startup_sources_many_local_files_without_recursion_or_a_stuck_wait() {
     assert!(created.status.success(), "startup source-file: {created:?}");
     assert_eq!(server.option("@startup-completed"), b"yes\n");
 }
+
+#[test]
+fn source_depth_limits_nested_files_and_allows_independent_startup_commands() {
+    let server = Server::new();
+    fs::write(server.directory.join("empty.conf"), "").unwrap();
+    fs::write(
+        server.directory.join("startup.conf"),
+        "source-file empty.conf\n".repeat(50) + "source-file last.conf\n",
+    )
+    .unwrap();
+    fs::write(server.directory.join("last.conf"), "set -g @last yes\n").unwrap();
+    let created = server.run(&["-f", "startup.conf", "new-session", "-d", "sleep 30"]);
+    assert!(created.status.success(), "new-session: {created:?}");
+    assert_eq!(server.option("@last"), b"yes\n");
+
+    for level in 1..=50 {
+        let next = level + 1;
+        fs::write(
+            server.directory.join(format!("{level}.conf")),
+            format!("set -g @level {level}\nsource-file {next}.conf\n"),
+        )
+        .unwrap();
+    }
+    fs::write(server.directory.join("51.conf"), "set -g @level 51\n").unwrap();
+    let nested = server.run(&["source-file", "1.conf"]);
+    assert!(
+        String::from_utf8_lossy(&nested.stderr).contains("too many nested files"),
+        "{nested:?}"
+    );
+    assert_eq!(server.option("@level"), b"50\n");
+    server.source("51.conf");
+    assert_eq!(server.option("@level"), b"51\n");
+}

@@ -19,15 +19,6 @@ use tiri_core::shared::abi::{u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_CONTROL, ClientRef, ClientWeak};
 use tiri_core::shared::errno::ErrorText;
 
-struct SourceDepth {
-    client: Option<ClientRef>,
-    active: bool,
-}
-
-thread_local! {
-    static SOURCE_FILE_DEPTH: std::cell::Cell<u_int> = const { std::cell::Cell::new(0) };
-}
-
 pub static cmd_source_file_entry: cmd_entry = {
     cmd_entry {
         name: c"source-file",
@@ -55,31 +46,6 @@ pub static cmd_source_file_entry: cmd_entry = {
         }),
     }
 };
-
-impl SourceDepth {
-    fn decrement_depth(&mut self) {
-        if !std::mem::replace(&mut self.active, false) {
-            return;
-        }
-        let depth = if let Some(client) = &self.client {
-            client.leave_source_file()
-        } else {
-            let depth = SOURCE_FILE_DEPTH.get().wrapping_sub(1);
-            SOURCE_FILE_DEPTH.set(depth);
-            depth
-        };
-        log_debug(format_args!(
-            "{}: depth now {}",
-            "cmd_source_file_complete_cb", depth
-        ));
-    }
-}
-
-impl Drop for SourceDepth {
-    fn drop(&mut self) {
-        self.decrement_depth();
-    }
-}
 
 enum SourceRead {
     Empty,
@@ -116,7 +82,7 @@ async fn cmd_source_file_chain(
     command_target: &Target,
     on_event: &mut invocation::HandleEvent<'_>,
     mut files: std::vec::IntoIter<CString>,
-    mut depth: SourceDepth,
+    client: Option<ClientRef>,
     flags: i32,
     mut failed: bool,
 ) -> ExecOutcome {
@@ -127,10 +93,10 @@ async fn cmd_source_file_chain(
             flags,
             line: 1,
             format: Some(invocation::format(self_0, cmd_ctx, execution_client)),
-            c: depth.client.as_ref().map(Rc::downgrade).unwrap_or_default(),
+            c: client.as_ref().map(Rc::downgrade).unwrap_or_default(),
             ..Default::default()
         };
-        let read = file_read_with_completion(depth.client.as_ref(), &path, move |read| {
+        let read = file_read_with_completion(client.as_ref(), &path, move |read| {
             parse_source_read(read, input)
         })
         .await;
@@ -157,27 +123,21 @@ async fn cmd_source_file_chain(
             None => {
                 drop(files);
                 drop(loaded);
-                drop(depth);
+                drop(client);
                 return std::future::pending().await;
             }
         }
     }
 
-    let depth = if !cfg_finished() {
-        depth.active = false;
-        drop(depth);
-        None
-    } else {
-        if failed {
-            if let Some(client) = depth.client.as_ref() {
-                if client.attached_session().upgrade().is_none() {
-                    client.set_return_value(1);
-                }
+    let report_causes = cfg_finished();
+    if report_causes && failed {
+        if let Some(client) = client.as_ref() {
+            if client.attached_session().upgrade().is_none() {
+                client.set_return_value(1);
             }
         }
-        Some(depth)
-    };
-    if loaded.is_empty() && depth.is_none() {
+    }
+    if loaded.is_empty() && !report_causes {
         return ExecOutcome::ok();
     }
     let current = command_target.clone();
@@ -185,11 +145,11 @@ async fn cmd_source_file_chain(
         Box::pin(async move {
             for (commands, current_file) in loaded {
                 let mut sub = ctx.subcontext(Some(&current));
+                sub.source_file_depth += 1;
                 sub.add_format(c"current_file", &current_file);
                 let _ = crate::cmd::run::run_list(&commands, &mut sub).await;
             }
-            if let Some(mut depth) = depth {
-                depth.decrement_depth();
+            if report_causes {
                 let queue_client = ctx.client.upgrade();
                 cfg_print_causes(queue_client.as_ref());
             }
@@ -228,38 +188,12 @@ async fn cmd_source_file_exec(
     let args = cmd_get_args(self_0);
     let c = execution_client.upgrade();
     let mut failed = false;
-    match &c {
-        None => {
-            if SOURCE_FILE_DEPTH.get() >= CMD_SOURCE_FILE_DEPTH_LIMIT as u_int {
-                invocation::error(self_0, execution_client, |out| {
-                    out.write_all(b"too many nested files")
-                });
-                return ExecOutcome::err();
-            }
-            let depth = SOURCE_FILE_DEPTH.get().wrapping_add(1);
-            SOURCE_FILE_DEPTH.set(depth);
-            log_debug(format_args!(
-                "{}: depth now {}",
-                "cmd_source_file_exec", depth
-            ));
-        }
-        Some(client) => {
-            let Some(depth) = client.enter_source_file(CMD_SOURCE_FILE_DEPTH_LIMIT as u32) else {
-                invocation::error(self_0, execution_client, |out| {
-                    out.write_all(b"too many nested files")
-                });
-                return ExecOutcome::err();
-            };
-            log_debug(format_args!(
-                "{}: depth now {}",
-                "cmd_source_file_exec", depth
-            ));
-        }
+    if cmd_ctx.source_file_depth >= CMD_SOURCE_FILE_DEPTH_LIMIT {
+        invocation::error(self_0, execution_client, |out| {
+            out.write_all(b"too many nested files")
+        });
+        return ExecOutcome::err();
     }
-    let mut depth = SourceDepth {
-        client: c.clone(),
-        active: true,
-    };
     let mut files = Vec::new();
     let mut flags = 0;
     if args_has(args, 'q' as i32 as u_char) != 0 {
@@ -347,7 +281,6 @@ async fn cmd_source_file_exec(
         i = i.wrapping_add(1);
     }
     if !files.is_empty() {
-        drop(c);
         return cmd_source_file_chain(
             self_0,
             cmd_ctx,
@@ -355,26 +288,22 @@ async fn cmd_source_file_exec(
             command_target,
             on_event,
             files.into_iter(),
-            depth,
+            c,
             flags,
             failed,
         )
         .await;
     }
-    if !cfg_finished() {
-        depth.active = false;
-    } else {
+    if cfg_finished() {
         if failed {
-            if let Some(client) = depth.client.as_ref() {
+            if let Some(client) = c.as_ref() {
                 if client.attached_session().upgrade().is_none() {
                     client.set_return_value(1);
                 }
             }
         }
-        depth.decrement_depth();
         cfg_print_causes(c.as_ref());
     }
-    drop(depth);
     if failed {
         ExecOutcome::err()
     } else {

@@ -100,7 +100,6 @@ pub struct client {
     pub(super) pan_ox: u_int,
     pub(super) pan_oy: u_int,
     pub(super) files: client_files,
-    pub(super) source_file_depth: u_int,
 }
 
 impl client {
@@ -194,7 +193,6 @@ impl client {
             pan_ox: Default::default(),
             pan_oy: Default::default(),
             files: Default::default(),
-            source_file_depth: Default::default(),
         }
     }
 }

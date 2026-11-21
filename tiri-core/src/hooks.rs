@@ -37,6 +37,7 @@ use std::ffi::{CStr, CString};
 use std::rc::Rc;
 
 pub struct HookCommandContext {
+    pub source_file_depth: u32,
     pub flags: i32,
     pub event: key_event,
     pub format: CommandFormat,
@@ -47,6 +48,7 @@ impl Clone for HookCommandContext {
     fn clone(&self) -> Self {
         Self {
             flags: self.flags,
+            source_file_depth: self.source_file_depth,
             event: self.event.metadata_snapshot(),
             format: self.format.clone(),
             source: self.source.clone(),
@@ -290,6 +292,7 @@ fn hooks_collect(
     }
     if let Some(ctx) = ctx {
         for (_, context) in &mut tasks {
+            context.source_file_depth = ctx.source_file_depth;
             context.flags |= ctx.flags & crate::actions::GLOBAL_HOOK_CONTEXT;
         }
     }
@@ -337,17 +340,12 @@ fn hooks_collect_event(
 }
 
 pub fn hooks_fire_command(
-    identity: usize,
     ctx: &HookCommandContext,
     name: &CStr,
     mut ep: Box<event_payload>,
 ) -> Vec<(ProgramRef, Context)> {
     event_payload_set_string(&mut ep, c"event", |out| write_cstr(out, &*name));
-    event_payload_set_identity(
-        &mut ep,
-        c"_hooks_command",
-        EventPayloadIdentity::CommandHook(identity),
-    );
+    ep.command_hook = true;
     let tasks = hooks_collect_event(ctx.format.client.clone(), Some(ctx), name, &ep, None, 0);
     events_fire(name, ep);
     tasks
@@ -358,10 +356,7 @@ fn hooks_event_cb(name: &CStr, payload: &mut event_payload) {
     if matches!(
         event_payload_get_identity(ep, c"_hooks_monitor"),
         Some(EventPayloadIdentity::HookMonitor(_))
-    ) || matches!(
-        event_payload_get_identity(ep, c"_hooks_command"),
-        Some(EventPayloadIdentity::CommandHook(_))
-    ) {
+    ) || ep.command_hook {
         return;
     }
     if running_server_command().is_some_and(|cmd| cmd.hook_context().flags & NO_HOOKS != 0) {
