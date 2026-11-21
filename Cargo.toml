@@ -34,7 +34,6 @@ tiri-cmds = { path = "tiri-cmds" }
 
 [dev-dependencies]
 tiri-core = { path = "tiri-core", features = ["test-support"] }
-tiri-cmds = { path = "tiri-cmds", features = ["test-support"] }
 tiri-sys = { path = "tiri-sys" }
 libc = "0.2"
 

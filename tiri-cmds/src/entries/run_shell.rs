@@ -435,8 +435,8 @@ fn cmd_run_shell_callback(
     }
 }
 
-#[cfg(feature = "test-support")]
-pub mod run_shell_tests {
+#[cfg(test)]
+mod run_shell_tests {
     use super::{
         ClientRef, Duration, ExitStatusExt, JobCompletion, Rc,
         RunShellTimer, Weak, cmd_run_shell_callback, cmd_run_shell_completion,
@@ -497,7 +497,9 @@ pub mod run_shell_tests {
         }
     }
 
-    pub fn a_zero_delay_runs_the_timer_body_one_runtime_turn_later() {
+    #[test]
+    fn a_zero_delay_runs_the_timer_body_one_runtime_turn_later() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let head = spawn_invocation(None, |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
@@ -519,7 +521,9 @@ pub mod run_shell_tests {
         drop(runtime);
     }
 
-    pub fn a_delay_resumes_at_its_deadline() {
+    #[test]
+    fn a_delay_resumes_at_its_deadline() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let delay = Duration::from_millis(50);
@@ -548,7 +552,9 @@ pub mod run_shell_tests {
         drop(runtime);
     }
 
-    pub fn dropping_the_item_during_the_delay_cancels_the_timer() {
+    #[test]
+    fn dropping_the_item_during_the_delay_cancels_the_timer() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let owner = clients::with_queue();
@@ -577,7 +583,9 @@ pub mod run_shell_tests {
         drop(runtime);
     }
 
-    pub fn job_completion_reports_before_the_queue_resumes() {
+    #[test]
+    fn job_completion_reports_before_the_queue_resumes() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         owner.set_return_value(7);
@@ -593,7 +601,9 @@ pub mod run_shell_tests {
         assert!(ran.get());
     }
 
-    pub fn a_lost_client_is_freed_once_its_job_completes() {
+    #[test]
+    fn a_lost_client_is_freed_once_its_job_completes() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (head, done) = append_job_wait(&mut runtime, &owner, owner.clone());
@@ -607,7 +617,9 @@ pub mod run_shell_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_job_freed_unfinished_releases_the_data_and_parks() {
+    #[test]
+    fn a_job_freed_unfinished_releases_the_data_and_parks() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (head, done) = append_job_wait(&mut runtime, &owner, owner.clone());

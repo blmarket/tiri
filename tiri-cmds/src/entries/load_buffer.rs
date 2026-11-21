@@ -126,8 +126,8 @@ async fn cmd_load_buffer_exec(
     cmd_load_buffer_wait(self_0, cmd_ctx, execution_client, on_event, wait).await
 }
 
-#[cfg(feature = "test-support")]
-pub mod load_buffer_tests {
+#[cfg(test)]
+mod load_buffer_tests {
     use super::{
         CStr, CString, ClientRef, FileOutcome, cmd_load_buffer_done, cmd_load_buffer_wait,
         file_read_with_completion,
@@ -157,7 +157,9 @@ pub mod load_buffer_tests {
         head
     }
 
-    pub fn a_reported_file_is_stored_before_the_command_resumes() {
+    #[test]
+    fn a_reported_file_is_stored_before_the_command_resumes() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
@@ -179,7 +181,9 @@ pub mod load_buffer_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_local_file_completion_is_scheduled() {
+    #[test]
+    fn a_local_file_completion_is_scheduled() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         {
             let path = std::env::temp_dir().join(format!("tiri-load-{}", std::process::id()));
@@ -200,7 +204,9 @@ pub mod load_buffer_tests {
         drop(runtime);
     }
 
-    pub fn a_dead_file_client_releases_the_target_client_and_parks() {
+    #[test]
+    fn a_dead_file_client_releases_the_target_client_and_parks() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let client = clients::with_queue();

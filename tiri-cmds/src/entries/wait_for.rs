@@ -2,8 +2,6 @@ use crate::cmd::cmd_get_args;
 use crate::cmd::invocation::{self, ExecOutcome};
 use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
 use std::ffi::CStr;
-use std::future::Future;
-use std::pin::Pin;
 use tiri_core::actions::Context;
 use tiri_core::arguments::{args, args_get, args_has, args_parse, args_string};
 use tiri_core::format::bytes::write_cstr;
@@ -168,12 +166,14 @@ async fn cmd_wait_for_event(
     }
 }
 
-#[cfg(feature = "test-support")]
-pub mod wait_for_tests {
-    use super::{CStr, Future, Pin, cmd_wait_for_entry, cmd_wait_for_event, invocation};
+#[cfg(test)]
+mod wait_for_tests {
+    use super::{CStr, cmd_wait_for_entry, cmd_wait_for_event, invocation};
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
     use std::cell::RefCell;
+    use std::future::Future;
+    use std::pin::Pin;
     use std::rc::{Rc, Weak};
     use tiri_core::server_client::Client as _;
     use tiri_core::server_client::queue_test_clients as clients;
@@ -308,7 +308,9 @@ pub mod wait_for_tests {
         })
     }
 
-    pub fn signal_resumes_waiters_in_fifo_order() {
+    #[test]
+    fn signal_resumes_waiters_in_fifo_order() {
+        tiri_core::actions::install(&crate::ENGINE);
         let (trace, locked) = Default::default();
         let (waiters, _resumed) = recorded_waiters(128, &trace);
         let (lockers, _locking) = recorded_waiters(4, &locked);
@@ -326,7 +328,9 @@ pub mod wait_for_tests {
         assert_eq!(channel(c"fifo", |wc| wc.lockers.len()), Some(4));
     }
 
-    pub fn unlock_hands_the_lock_to_the_first_locker_only() {
+    #[test]
+    fn unlock_hands_the_lock_to_the_first_locker_only() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, first, second] = [(); 3].map(|_| clients::with_queue());
         assert!(run_on(&mut runtime, &holder, c"l", lock_fn)
@@ -378,7 +382,9 @@ pub mod wait_for_tests {
         (waiter, resumed, reentered)
     }
 
-    pub fn a_waiter_woken_by_signal_can_wait_again_on_the_same_channel() {
+    #[test]
+    fn a_waiter_woken_by_signal_can_wait_again_on_the_same_channel() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (waiter, _resumed, rewaited) = reenter_on_wake(&owner, c"rewait", wait_fn);
@@ -398,7 +404,9 @@ pub mod wait_for_tests {
         assert!(item.upgrade().is_none());
     }
 
-    pub fn a_waiter_woken_by_signal_can_signal_the_same_channel_again() {
+    #[test]
+    fn a_waiter_woken_by_signal_can_signal_the_same_channel_again() {
+        tiri_core::actions::install(&crate::ENGINE);
         let trace = Default::default();
         let (resignaller, _resignalled) = waiter_on_wake(|| {
             wait_channel_signal(c"resignal");
@@ -417,7 +425,9 @@ pub mod wait_for_tests {
         );
     }
 
-    pub fn unlock_hands_the_lock_to_a_locker_that_unlocks_on_wake() {
+    #[test]
+    fn unlock_hands_the_lock_to_a_locker_that_unlocks_on_wake() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, relay] = [(); 2].map(|_| clients::with_queue());
         assert!(run_on(&mut runtime, &holder, c"relay", lock_fn)
@@ -443,7 +453,9 @@ pub mod wait_for_tests {
         );
     }
 
-    pub fn unlock_hands_the_lock_to_a_locker_that_relocks_on_wake() {
+    #[test]
+    fn unlock_hands_the_lock_to_a_locker_that_relocks_on_wake() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [holder, relocker] = [(); 2].map(|_| clients::with_queue());
         assert!(run_on(&mut runtime, &holder, c"relock", lock_fn)
@@ -473,7 +485,9 @@ pub mod wait_for_tests {
         );
     }
 
-    pub fn flush_survives_a_locker_that_relocks_on_wake() {
+    #[test]
+    fn flush_survives_a_locker_that_relocks_on_wake() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let relocker = clients::with_queue();
         let (locker, _locking, relocked) = reenter_on_wake(&relocker, c"flushed", lock_fn);
@@ -492,7 +506,9 @@ pub mod wait_for_tests {
         );
     }
 
-    pub fn signal_skips_a_cancelled_waiter_and_stays_sticky() {
+    #[test]
+    fn signal_skips_a_cancelled_waiter_and_stays_sticky() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let gone = clients::with_queue();
         let gone_item = run_on(&mut runtime, &gone, c"c", wait_fn);
@@ -512,7 +528,9 @@ pub mod wait_for_tests {
         assert!(channel(c"c", |_| ()).is_none());
     }
 
-    pub fn client_lost_resumes_only_the_lost_clients_waiters() {
+    #[test]
+    fn client_lost_resumes_only_the_lost_clients_waiters() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [lost, kept, holder] = [(); 3].map(|_| clients::with_queue());
         let lost_waiter = run_on(&mut runtime, &lost, c"c", wait_fn);
@@ -538,7 +556,9 @@ pub mod wait_for_tests {
         assert_eq!(channel(c"l", |wc| wc.locked), Some(1));
     }
 
-    pub fn a_lost_client_waiting_in_wait_for_is_freed() {
+    #[test]
+    fn a_lost_client_waiting_in_wait_for_is_freed() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let head = run_on(&mut runtime, &owner, c"c", wait_fn);
@@ -598,7 +618,9 @@ pub mod wait_for_tests {
         ran
     }
 
-    pub fn an_accepted_event_resumes_the_event_waiter() {
+    #[test]
+    fn an_accepted_event_resumes_the_event_waiter() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let head = wait_event(
@@ -621,7 +643,9 @@ pub mod wait_for_tests {
         assert!(ran.get());
     }
 
-    pub fn a_rejected_event_keeps_the_event_waiter_suspended() {
+    #[test]
+    fn a_rejected_event_keeps_the_event_waiter_suspended() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let head = wait_event(
@@ -649,7 +673,9 @@ pub mod wait_for_tests {
         assert!(!tiri_core::events::events_has_sink(sink));
     }
 
-    pub fn a_dropped_event_waiter_is_pruned_by_the_next_event() {
+    #[test]
+    fn a_dropped_event_waiter_is_pruned_by_the_next_event() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let head = wait_event(&mut runtime, &owner, c"@dropped", &[]);
@@ -665,7 +691,9 @@ pub mod wait_for_tests {
         assert!(!tiri_core::events::events_has_sink(sink));
     }
 
-    pub fn wake_resumes_the_first_matching_event_waiter_only() {
+    #[test]
+    fn wake_resumes_the_first_matching_event_waiter_only() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [first, second, waker] = [(); 3].map(|_| clients::with_queue());
         let first_item = wait_event(&mut runtime, &first, c"@wake", &[]);
@@ -684,7 +712,9 @@ pub mod wait_for_tests {
         assert_eq!(event_sinks(), [second_sink]);
     }
 
-    pub fn client_lost_resumes_only_the_lost_clients_event_waiters() {
+    #[test]
+    fn client_lost_resumes_only_the_lost_clients_event_waiters() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [lost, kept] = [(); 2].map(|_| clients::with_queue());
         let lost_item = wait_event(&mut runtime, &lost, c"@lost", &[]);
@@ -702,7 +732,9 @@ pub mod wait_for_tests {
         assert_eq!(event_sinks(), [kept_sink]);
     }
 
-    pub fn flush_resumes_every_event_waiter() {
+    #[test]
+    fn flush_resumes_every_event_waiter() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let [first, second] = [(); 2].map(|_| clients::with_queue());
         let items = [
@@ -722,7 +754,9 @@ pub mod wait_for_tests {
         assert!(items.iter().all(|item| item.upgrade().is_none()));
     }
 
-    pub fn a_lost_client_waiting_for_an_event_is_freed() {
+    #[test]
+    fn a_lost_client_waiting_for_an_event_is_freed() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let head = wait_event(&mut runtime, &owner, c"@freed", &[]);

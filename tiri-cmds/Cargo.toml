@@ -4,9 +4,6 @@ version = "0.0.0"
 publish = false
 edition = "2021"
 
-[features]
-test-support = ["tiri-core/test-support"]
-
 [dependencies]
 tiri-core = { path = "../tiri-core" }
 tiri-cmdparse = { path = "../tiri-cmdparse" }

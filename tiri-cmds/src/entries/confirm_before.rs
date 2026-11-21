@@ -207,8 +207,8 @@ fn confirmation_callback(
     }))
 }
 
-#[cfg(feature = "test-support")]
-pub mod confirm_before_tests {
+#[cfg(test)]
+mod confirm_before_tests {
     use super::{
         ClientRef, PROMPT_CLOSE, Rc, background_callback, cmd_confirm_before_wait, cmd_list,
         oneshot, status_prompt_input_cb, waiting_callback,
@@ -252,7 +252,9 @@ pub mod confirm_before_tests {
         ran
     }
 
-    pub fn the_answer_schedules_the_continuation() {
+    #[test]
+    fn the_answer_schedules_the_continuation() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         for (default_yes, answer, confirmed) in [
             (false, Some(c"y"), true),
@@ -280,7 +282,9 @@ pub mod confirm_before_tests {
         }
     }
 
-    pub fn a_prompt_freed_unanswered_releases_the_data_and_parks() {
+    #[test]
+    fn a_prompt_freed_unanswered_releases_the_data_and_parks() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (head, callback, list) = append_wait(&mut runtime, &owner, false);
@@ -296,7 +300,9 @@ pub mod confirm_before_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn an_answer_after_the_waiting_client_is_freed_queues_nothing() {
+    #[test]
+    fn an_answer_after_the_waiting_client_is_freed_queues_nothing() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let answering = clients::with_queue();
@@ -317,7 +323,9 @@ pub mod confirm_before_tests {
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
     }
 
-    pub fn a_background_confirmation_is_appended_to_the_answering_client() {
+    #[test]
+    fn a_background_confirmation_is_appended_to_the_answering_client() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         for answer in [c"n", c"y"] {
             let answering = clients::with_queue();

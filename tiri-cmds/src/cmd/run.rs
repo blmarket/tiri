@@ -303,7 +303,7 @@ where
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) mod test_harness {
     use super::{ExecOutcome, Future, Pin, Rc, run_with_exec};
     use crate::shared::command::{CMD_FIND_PANE, cmd, cmd_entry, cmd_entry_flag};
@@ -622,8 +622,8 @@ mod suspend_tests {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub mod client_queue_tests {
+#[cfg(test)]
+mod client_queue_tests {
     use super::run_with_exec;
     use super::test_harness::{dummy_cmd, spawn_invocation};
     use crate::cmd::invocation::ExecOutcome;
@@ -692,7 +692,9 @@ pub mod client_queue_tests {
         head
     }
 
-    pub fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
+    #[test]
+    fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let trace: Rc<RefCell<Vec<&'static str>>> = Default::default();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel::<()>();
@@ -738,7 +740,9 @@ pub mod client_queue_tests {
         assert_eq!(*trace.borrow(), ["sent", "body", "next"]);
     }
 
-    pub fn a_clientless_item_records_no_client_while_exec_sees_the_lent_one() {
+    #[test]
+    fn a_clientless_item_records_no_client_while_exec_sees_the_lent_one() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
@@ -777,7 +781,9 @@ pub mod client_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_client_queue_item_records_its_client() {
+    #[test]
+    fn a_client_queue_item_records_its_client() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let slot: Slot = Default::default();
@@ -790,7 +796,9 @@ pub mod client_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_deferred_item_from_a_lent_item_records_the_lent_client() {
+    #[test]
+    fn a_deferred_item_from_a_lent_item_records_the_lent_client() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
@@ -840,7 +848,9 @@ pub mod client_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn dropping_a_lent_client_keeps_the_deferred_future_alive() {
+    #[test]
+    fn dropping_a_lent_client_keeps_the_deferred_future_alive() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let lent = clients::with_queue();
         let slot: Slot = Default::default();
@@ -889,7 +899,9 @@ pub mod client_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn finish_reports_the_status_only_to_a_client_sessionless_at_finish() {
+    #[test]
+    fn finish_reports_the_status_only_to_a_client_sessionless_at_finish() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let session = session_new_for_test();
@@ -911,7 +923,9 @@ pub mod client_queue_tests {
         attach(&owner, None);
     }
 
-    pub fn a_waiter_is_cancelled_once_its_item_drops() {
+    #[test]
+    fn a_waiter_is_cancelled_once_its_item_drops() {
+        tiri_core::actions::install(&crate::ENGINE);
         let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let slot: Slot = Default::default();
