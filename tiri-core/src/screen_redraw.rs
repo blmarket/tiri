@@ -44,7 +44,6 @@ use crate::winlink::winlink_window;
 
 use crate::window::WindowPane;
 use crate::window_border::{window_get_border_cell, window_get_fill_cell};
-use std::cell::RefCell;
 
 pub const REDRAW_SPAN_MENU: redraw_span_type = 6;
 pub const REDRAW_SPAN_SCROLLBAR: redraw_span_type = 5;
@@ -95,29 +94,6 @@ pub const REDRAW_MENU: ::core::ffi::c_int = 0x80 as ::core::ffi::c_int;
 pub const REDRAW_ALL: ::core::ffi::c_int = 0x7fffffff as ::core::ffi::c_int;
 pub const REDRAW_START_ISOLATE: &std::ffi::CStr = c"\u{2066}";
 pub const REDRAW_END_ISOLATE: &std::ffi::CStr = c"\u{2069}";
-thread_local! {
-    static REDRAW_CELLS: RefCell<Vec<redraw_build_cell>> = const { RefCell::new(Vec::new()) };
-}
-
-struct RedrawCellScratch(Vec<redraw_build_cell>);
-
-impl RedrawCellScratch {
-    fn take() -> Self {
-        REDRAW_CELLS.with(|cache| Self(std::mem::take(&mut *cache.borrow_mut())))
-    }
-}
-
-impl Drop for RedrawCellScratch {
-    fn drop(&mut self) {
-        self.0.clear();
-        REDRAW_CELLS.with(|cache| {
-            let mut cached = cache.borrow_mut();
-            if self.0.capacity() > cached.capacity() {
-                *cached = std::mem::take(&mut self.0);
-            }
-        });
-    }
-}
 pub const REDRAW_ISOLATES: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 pub const REDRAW_DEFAULT_SET: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 pub const REDRAW_STATUS_TOP: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
@@ -801,7 +777,7 @@ fn redraw_make_scene(client_owner: &ClientRef) -> Option<Box<redraw_scene>> {
         return None;
     }
     redraw_set_context(client_owner, &mut bctx);
-    let mut cells = RedrawCellScratch::take();
+    let mut cells = Vec::new();
     log_debug(format_args!(
         "{}: building @{} scene ({}x{} {},{}; generation {})",
         log_cstr(
@@ -816,7 +792,7 @@ fn redraw_make_scene(client_owner: &ClientRef) -> Option<Box<redraw_scene>> {
         { bctx.oy },
         window_owner.scene_generation() as ::core::ffi::c_ulonglong
     ));
-    redraw_build_cells(&mut bctx, &mut cells.0);
+    redraw_build_cells(&mut bctx, &mut cells);
     let mut scene = Box::new(redraw_scene {
         c: std::rc::Rc::downgrade(client_owner),
         w: WindowRef::downgrade(&window_owner).clone(),
