@@ -2,8 +2,6 @@ use super::{window_pane, window_pane_tree, WindowPane};
 use crate::actions::stringify_argv;
 use crate::names::parse_window_name_cstring;
 use crate::osdep::osdep_get_name_cstring;
-use crate::reactor::Timer;
-use std::cell::RefCell;
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::{Duration, Instant};
 
@@ -19,22 +17,22 @@ pub(super) struct ProcessStatus {
     report_foreground: Option<libc::pid_t>,
 }
 
-thread_local! {
-    static TIMER: RefCell<Option<Timer>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn start() {
-    TIMER.set(Some(
-        Timer::new(POLL_INTERVAL, tick).expect("process status timer"),
-    ));
-}
-
-pub(crate) fn shutdown() {
-    TIMER.set(None);
+pub(crate) fn start() -> tiri_rt::Task {
+    tiri_rt::Handle::current()
+        .spawn(async {
+            loop {
+                let now = Instant::now();
+                let deadline = now.checked_add(POLL_INTERVAL).unwrap_or(now);
+                tiri_rt::Sleep::new(deadline)
+                    .await
+                    .expect("process status timer");
+                tick();
+            }
+        })
+        .expect("process status timer")
 }
 
 fn tick() {
-    TIMER.set(None);
     for pane in window_pane_tree::snapshot() {
         let changed = {
             let mut pane = pane.borrow_mut();
@@ -54,7 +52,6 @@ fn tick() {
             }
         }
     }
-    start();
 }
 
 fn foreground_group(pane: &window_pane) -> Option<libc::pid_t> {

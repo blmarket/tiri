@@ -218,7 +218,7 @@ pub fn server_start(
     server_clear_messages();
     set_start_time(SystemTime::now());
     crate::plugin::init();
-    crate::window_pane::process_status::start();
+    let process_status_task = crate::window_pane::process_status::start();
     #[cfg(target_os = "linux")]
     let listener = if systemd_activated() {
         systemd_create_socket(flags)
@@ -263,7 +263,7 @@ pub fn server_start(
             drop(process_owner);
             SERVER_PROC.set(refbox::Weak::new());
             crate::plugin::shutdown();
-            crate::window_pane::process_status::shutdown();
+            drop(process_status_task);
             reactor::shutdown_runtime(runtime);
             std::process::exit(1);
         }
@@ -275,7 +275,7 @@ pub fn server_start(
     let mut loop_callback = || server_loop() == 0;
     proc_loop(&server_proc(), runtime, Some(&mut loop_callback));
     crate::plugin::shutdown();
-    crate::window_pane::process_status::shutdown();
+    drop(process_status_task);
     crate::reactor::cancel_background_timers();
     job_kill_all();
     prompt_save_history();
