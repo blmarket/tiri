@@ -24,14 +24,37 @@ pub fn style_apply_with_options(
     context: Option<&mut format_tree>,
     scope: &OptionsScope,
 ) {
-    *cell = grid_default_cell;
-    let mut owned_context = None;
-    let context = match context {
-        Some(context) => context,
-        None => owned_context.insert(format_create(None, None, 0, FORMAT_NOJOBS)),
+    let parsed = match context {
+        Some(context) => style_resolve_with_options(key, Some(context), scope),
+        None => {
+            let mut owned_context = None;
+            style_resolve_with_options_lazy(
+                key,
+                &mut owned_context,
+                || format_create(None, None, 0, FORMAT_NOJOBS),
+                scope,
+            )
+        }
     };
-    let parsed = style_resolve_with_options(key, Some(context), scope)
-        .unwrap_or(crate::style::parsing::style_default);
+    apply_resolved_style(cell, parsed);
+}
+
+/// Like [`style_apply_with_options`], but constructs the `format_tree` only if
+/// the resolved option contains `#{` format escapes.
+pub fn style_apply_with_options_lazy(
+    cell: &mut grid_cell,
+    key: &CStr,
+    context: &mut Option<Box<format_tree>>,
+    make_context: impl FnOnce() -> Box<format_tree>,
+    scope: &OptionsScope,
+) {
+    let parsed = style_resolve_with_options_lazy(key, context, make_context, scope);
+    apply_resolved_style(cell, parsed);
+}
+
+fn apply_resolved_style(cell: &mut grid_cell, parsed: Option<style>) {
+    *cell = grid_default_cell;
+    let parsed = parsed.unwrap_or(crate::style::parsing::style_default);
     if parsed.gc.fg != 8 {
         cell.fg = parsed.gc.fg;
     }
@@ -42,9 +65,6 @@ pub fn style_apply_with_options(
         cell.us = parsed.gc.us;
     }
     cell.attr |= parsed.gc.attr;
-    if let Some(context) = owned_context {
-        drop(context);
-    }
 }
 
 /// Resolve a style to a value, releasing option access before format evaluation.
@@ -65,6 +85,26 @@ pub fn style_resolve_with_options(
             } else {
                 value
             };
+            style_parse_text(&text, colour)
+        }
+    }
+}
+
+fn style_resolve_with_options_lazy(
+    key: &CStr,
+    context: &mut Option<Box<format_tree>>,
+    make_context: impl FnOnce() -> Box<format_tree>,
+    scope: &OptionsScope,
+) -> Option<style> {
+    let resolved = scope
+        .resolve(key, false)?
+        .with_entry(key, style_snapshot)
+        .expect("resolved style entry remains live")?;
+    match resolved {
+        Ok(parsed) => parsed,
+        Err((value, colour)) => {
+            let ft = context.get_or_insert_with(make_context);
+            let text = format_expand_cstring(ft, &value);
             style_parse_text(&text, colour)
         }
     }

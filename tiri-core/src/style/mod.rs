@@ -4,7 +4,9 @@ pub mod attributes;
 pub mod colour;
 mod parsing;
 mod scoped;
-pub use scoped::{style_apply_with_options, style_resolve_with_options};
+pub use scoped::{
+    style_apply_with_options, style_apply_with_options_lazy, style_resolve_with_options,
+};
 
 pub use self::parsing::{
     style_copy, style_link, style_parse, style_parse_colour, style_ranges_clear, style_ranges_init,
