@@ -3104,8 +3104,8 @@ async fn server_client_default_command(client: ClientWeak) {
     }
 }
 fn server_client_command_done(client: ClientWeak) {
-    crate::control::next_control_guard_stamp();
     let c_owner = client.upgrade().expect("live client");
+    crate::control::next_control_guard_stamp(Some(&c_owner));
     let flags = c_owner.borrow().flags;
     if !flags & CLIENT_ATTACHED as uint64_t != 0 {
         c_owner.borrow_mut().flags |= CLIENT_EXIT as uint64_t;

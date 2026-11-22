@@ -182,6 +182,7 @@ pub trait Client {
     ) -> i32;
     fn register_file(&self, file: &Rc<std::cell::RefCell<crate::file::client_file>>);
     fn next_file_stream(&self) -> ::core::ffi::c_int;
+    fn next_guard_number(&self) -> crate::shared::abi::u_int;
     fn unregister_file(
         &self,
         stream: i32,
@@ -793,6 +794,11 @@ impl Client for ClientRef {
         let stream = c.next_file_stream;
         c.next_file_stream += 1;
         stream
+    }
+    fn next_guard_number(&self) -> crate::shared::abi::u_int {
+        let mut c = self.borrow_mut();
+        c.next_guard_number = c.next_guard_number.wrapping_add(1);
+        c.next_guard_number
     }
     fn unregister_file(
         &self,

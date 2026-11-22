@@ -101,6 +101,7 @@ pub struct client {
     pub(super) pan_oy: u_int,
     pub(super) files: client_files,
     pub(super) next_file_stream: ::core::ffi::c_int,
+    pub(super) next_guard_number: u_int,
 }
 
 impl client {
@@ -195,6 +196,7 @@ impl client {
             pan_oy: Default::default(),
             files: Default::default(),
             next_file_stream: 3,
+            next_guard_number: 0,
         }
     }
 }
