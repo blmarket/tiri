@@ -357,44 +357,36 @@ fn server_destroy_sessions(notify: bool) {
     }
 }
 pub fn server_update_socket() {
-    let mut s: Option<SessionRef> = None;
-    thread_local! {
-        static LAST: std::cell::Cell<::core::ffi::c_int> = const { std::cell::Cell::new(-1) };
-    }
-    let mut n: ::core::ffi::c_int = 0;
-    n = 0 as ::core::ffi::c_int;
+    let mut attached = false;
     let mut s_owner = sessions::first();
-    s = s_owner.clone();
-    while !s.is_none() {
-        if s.as_ref().expect("live session").is_attached() {
-            n += 1;
+    while let Some(s) = s_owner {
+        if s.is_attached() {
+            attached = true;
             break;
-        } else {
-            s_owner = sessions::after(s.as_ref().expect("live session").name().as_c_str());
-            s = s_owner.clone();
         }
+        s_owner = sessions::after(s.name().as_c_str());
     }
-    if LAST.replace(n) != n {
-        let path = socket_path_cstr();
-        let path = std::path::Path::new(OsStr::from_bytes(path.to_bytes()));
-        let Ok(sb) = fs::metadata(path) else {
-            return;
-        };
-        let mut mode = sb.mode() as mode_t & ACCESSPERMS;
-        if n != 0 as ::core::ffi::c_int {
-            if mode & S_IRUSR != 0 {
-                mode |= S_IXUSR;
-            }
-            if mode & S_IRGRP != 0 {
-                mode |= S_IXGRP;
-            }
-            if mode & S_IROTH != 0 {
-                mode |= S_IXOTH;
-            }
-        } else {
-            mode &= !(S_IXUSR | S_IXGRP | S_IXOTH);
+    let path = socket_path_cstr();
+    let path = std::path::Path::new(OsStr::from_bytes(path.to_bytes()));
+    let Ok(sb) = fs::metadata(path) else {
+        return;
+    };
+    let old_mode = sb.mode() as mode_t & ACCESSPERMS;
+    let mut mode = old_mode;
+    if attached {
+        if mode & S_IRUSR != 0 {
+            mode |= S_IXUSR;
         }
-        // mode_t is u16 on macOS.
+        if mode & S_IRGRP != 0 {
+            mode |= S_IXGRP;
+        }
+        if mode & S_IROTH != 0 {
+            mode |= S_IXOTH;
+        }
+    } else {
+        mode &= !(S_IXUSR | S_IXGRP | S_IXOTH);
+    }
+    if mode != old_mode {
         #[allow(clippy::useless_conversion)]
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode.into()));
     }
