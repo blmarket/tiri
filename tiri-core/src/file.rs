@@ -191,7 +191,8 @@ fn file_wait<T>(
 fn file_get_path(c: Option<&ClientRef>, file: &CStr) -> CString {
     let file = file.to_bytes();
     let path = if file.starts_with(b"~/") {
-        let home = find_home_cstr().map_or(&[][..], CStr::to_bytes);
+        let home = find_home_cstr();
+        let home = home.as_deref().map_or(&[][..], CStr::to_bytes);
         [home, &file[1..]].concat()
     } else {
         file.to_vec()

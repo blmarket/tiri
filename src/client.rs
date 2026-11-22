@@ -278,7 +278,7 @@ pub(crate) fn client_main(
         client_signal(ProcessSignal::Child);
         let peer = proc_add_peer(&client_proc(), fd, Box::new(client_dispatch));
         CLIENT_PEER.set(peer);
-        let cwd = find_cwd().unwrap_or_else(|| find_home_cstr().unwrap_or(c"/").to_owned());
+        let cwd = find_cwd().unwrap_or_else(|| find_home_cstr().unwrap_or_else(|| c"/".to_owned()));
         let ttynam = tiri_sys::terminal_name(io::stdin().as_fd()).unwrap_or_default();
         let termname = env_cstring("TERM").unwrap_or_default();
         let termname = termname.as_c_str();

@@ -242,16 +242,16 @@ fn job_exec_child(
         let change =
             |path: &CStr| std::env::set_current_dir(OsStr::from_bytes(path.to_bytes())).is_ok();
         let pwd = if change(cwd) {
-            cwd
+            cwd.to_owned()
         } else if let Some(home) = find_home_cstr().filter(|home| change(home)) {
             home
         } else if change(c"/") {
-            c"/"
+            c"/".to_owned()
         } else {
             exit_now(1);
         };
         environ_set(&mut env, c"PWD", 0 as ::core::ffi::c_int, |out| {
-            write_cstr(out, pwd)
+            write_cstr(out, pwd.as_c_str())
         });
     }
     environ_push(&env);

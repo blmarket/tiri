@@ -122,7 +122,7 @@ fn expand_paths(s: &CStr, no_realpath: bool) -> Vec<CString> {
     let mut paths = Vec::new();
     for next in s.to_bytes().split(|&b| b == b':') {
         let next = CString::new(next).expect("a path from a C string contains no NUL");
-        if let Some(expanded) = expand_path(&next, home) {
+        if let Some(expanded) = expand_path(&next, home.as_deref()) {
             let path = if no_realpath {
                 Some(expanded)
             } else {

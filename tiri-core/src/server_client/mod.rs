@@ -3286,7 +3286,7 @@ fn server_client_dispatch_identify(owner: &ClientRef, imsg: &mut imsg) -> ::core
                 server_client_set_cwd(&mut owner.borrow_mut(), Some(data.to_owned()));
             } else {
                 if let Some(home) = find_home_cstr() {
-                    server_client_set_cwd(&mut owner.borrow_mut(), Some(home.to_owned()));
+                    server_client_set_cwd(&mut owner.borrow_mut(), Some(home));
                 } else {
                     server_client_set_cwd(
                         &mut owner.borrow_mut(),
@@ -3455,7 +3455,7 @@ fn server_client_get_cwd(c: Option<&ClientRef>, s: Option<&SessionRef>) -> Optio
             return Some(cwd);
         }
     }
-    Some(find_home_cstr().unwrap_or(c"/").to_owned())
+    Some(find_home_cstr().unwrap_or_else(|| c"/".to_owned()))
 }
 fn server_client_control_flags(c_owner: &ClientRef, next: &CStr) -> uint64_t {
     if next == c"pause-after" {

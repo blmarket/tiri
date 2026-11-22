@@ -208,7 +208,8 @@ pub(super) fn spawn_pane(
             let target_session_owner;
             let new_pane_owner;
             let mut cwd: Option<CString> = None;
-            let home: Option<&CStr> = find_home_cstr();
+            let home_owned = find_home_cstr();
+            let home: Option<&CStr> = home_owned.as_deref();
             let mut actual_cwd: Option<&CStr> = None;
             let mut idx: u_int = 0;
             let mut ws: winsize = winsize {

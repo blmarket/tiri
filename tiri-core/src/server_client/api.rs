@@ -1076,7 +1076,7 @@ impl Client for ClientRef {
         {
             return Some(path);
         }
-        Some(find_home_cstr().unwrap_or(c"/").to_owned())
+        Some(find_home_cstr().unwrap_or_else(|| c"/".to_owned()))
     }
 
     fn set_key_table(&self, name: Option<&CStr>) {

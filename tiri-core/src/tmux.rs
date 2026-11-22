@@ -8,7 +8,6 @@ use crate::text::utf8::{utf8_isvalid, utf8_stravis_cstring};
 use libc::CLOCK_MONOTONIC;
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStringExt;
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 thread_local! {
@@ -135,17 +134,10 @@ pub fn sig2name(signo: ::core::ffi::c_int) -> CString {
     }
 }
 
-pub fn find_home_cstr() -> Option<&'static CStr> {
-    static HOME: OnceLock<CString> = OnceLock::new();
-    if let Some(home) = HOME.get() {
-        return Some(home.as_c_str());
-    }
-    let owned = match env_cstring("HOME").filter(|home| !home.is_empty()) {
-        Some(home) => home,
-        None => tiri_sys::user_home(tiri_sys::user_id())?,
-    };
-    let _ = HOME.set(owned);
-    HOME.get().map(CString::as_c_str)
+pub fn find_home_cstr() -> Option<CString> {
+    env_cstring("HOME")
+        .filter(|home| !home.is_empty())
+        .or_else(|| tiri_sys::user_home(tiri_sys::user_id()))
 }
 
 pub fn getversion() -> &'static CStr {
