@@ -61,30 +61,11 @@ pub const PADDED_BORDERS: &[u8; 13] = b"             ";
 pub const SCREEN_WRITE_SYNC: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 pub const SCREEN_WRITE_OBSCURED: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 pub const SCREEN_WRITE_CHECKED_IF_OBSCURED: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-thread_local! {
-    static WRITE_ITEM_POOL: std::cell::RefCell<std::collections::VecDeque<Box<screen_write_citem>>> =
-        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
-}
-fn screen_write_get_citem() -> Box<screen_write_citem> {
-    let mut item = WRITE_ITEM_POOL
-        .with(|pool| pool.borrow_mut().pop_front())
-        .unwrap_or_default();
-    *item = Default::default();
-    item
-}
-fn screen_write_free_citem(item: Box<screen_write_citem>) {
-    let _ = WRITE_ITEM_POOL.try_with(|pool| pool.borrow_mut().push_back(item));
-}
 /// The pending item, borrowed through its field so the screen stays usable.
 fn screen_write_current_item(
     item: &mut Option<Box<screen_write_citem>>,
 ) -> &mut screen_write_citem {
     item.as_deref_mut().expect("active screen write context")
-}
-fn screen_write_recycle_items(items: &mut screen_write_items) {
-    while let Some(item) = items.pop_front() {
-        screen_write_free_citem(item);
-    }
 }
 fn screen_write_set_cursor(
     ctx: &mut screen_write_ctx,
@@ -234,13 +215,9 @@ pub fn screen_write_make_list(s: &mut screen) {
     s.write_list = Some(rows);
 }
 pub fn screen_write_free_list(s: &mut screen) {
-    let mut rows = s
-        .write_list
+    s.write_list
         .take()
         .expect("screen write rows are initialized");
-    for row in rows.iter_mut() {
-        screen_write_recycle_items(&mut row.items);
-    }
 }
 
 fn screen_write_init(target: WriteTarget<'_>) -> screen_write_ctx<'_> {
@@ -249,7 +226,7 @@ fn screen_write_init(target: WriteTarget<'_>) -> screen_write_ctx<'_> {
         wp: std::rc::Weak::new(),
         flags: 0,
         init_ctx_cb: None,
-        item: Some(screen_write_get_citem()),
+        item: Some(Box::default()),
         scrolled: 0,
         bg: 8,
     };
@@ -347,7 +324,7 @@ fn screen_write_logged(ctx: screen_write_ctx<'_>) -> screen_write_ctx<'_> {
 pub fn screen_write_stop(mut ctx: screen_write_ctx<'_>) {
     screen_write_collect_end(&mut ctx);
     screen_write_collect_flush(&mut ctx, 0 as ::core::ffi::c_int, "screen_write_stop");
-    screen_write_free_citem(ctx.item.take().expect("active screen write context"));
+    ctx.item.take().expect("active screen write context");
 }
 pub fn screen_write_reset(ctx: &mut screen_write_ctx) {
     ctx.with_screen_mut(|s| screen_reset_tabs(&mut *s));
@@ -1547,7 +1524,7 @@ pub fn screen_write_clearline(ctx: &mut screen_write_ctx, mut bg: u_int) {
     let row = ctx.with_screen(|s| s.cy) as usize;
     let item = ctx.item.take().expect("active screen write context");
     ctx.with_screen_mut(|s| s.write_rows_mut()[row].items.push_back(item));
-    ctx.item = Some(screen_write_get_citem());
+    ctx.item = Some(Box::default());
 }
 pub fn screen_write_clearendofline(ctx: &mut screen_write_ctx, mut bg: u_int) {
     let mut sx: u_int = ctx.with_screen(|s| s.grid().sx);
@@ -2157,7 +2134,7 @@ fn screen_write_collect_trim(
             if csx == 0 && ci.wrapped != 0 {
                 wrapped = true;
             }
-            screen_write_free_citem(items.remove(index).expect("linked write command"));
+            items.remove(index).expect("linked write command");
         } else if csx < sx && cex >= sx && cex <= ex {
             ci.used = sx.wrapping_sub(csx);
             index += 1;
@@ -2166,7 +2143,7 @@ fn screen_write_collect_trim(
             ci.used = cex.wrapping_sub(ex);
             return (index, wrapped);
         } else {
-            let mut right = screen_write_get_citem();
+            let mut right = Box::<screen_write_citem>::default();
             right.type_0 = ci.type_0;
             right.bg = ci.bg;
             right.gc = ci.gc;
@@ -2183,9 +2160,7 @@ fn screen_write_collect_clear(ctx: &mut screen_write_ctx, mut y: u_int, mut n: u
     let mut i: u_int = 0;
     i = y;
     while i < y.wrapping_add(n) {
-        ctx.with_screen_mut(|s| {
-            screen_write_recycle_items(&mut s.write_rows_mut()[i as usize].items)
-        });
+        ctx.with_screen_mut(|s| s.write_rows_mut()[i as usize].items.clear());
         i = i.wrapping_add(1);
     }
 }
@@ -2200,9 +2175,9 @@ fn screen_write_scroll_rows(s: &mut screen, bg: u_int) {
     let width = s.grid().sx;
     let (first, last) = (s.rupper as usize, s.rlower as usize);
     let rows = &mut s.write_rows_mut()[first..=last];
-    screen_write_recycle_items(&mut rows[0].items);
+    rows[0].items.clear();
     rows.rotate_left(1);
-    let mut item = screen_write_get_citem();
+    let mut item = Box::<screen_write_citem>::default();
     item.x = 0;
     item.used = width;
     item.type_0 = CLEAR;
@@ -2402,12 +2377,10 @@ fn screen_write_collect_flush_line(
         if written != 0 {
             last = ci_x;
             ctx.with_screen_mut(|s| {
-                screen_write_free_citem(
-                    s.write_rows_mut()[y as usize]
-                        .items
-                        .remove(index)
-                        .expect("linked write command"),
-                )
+                s.write_rows_mut()[y as usize]
+                    .items
+                    .remove(index)
+                    .expect("linked write command");
             });
         } else {
             index += 1;
@@ -2493,11 +2466,7 @@ fn screen_write_collect_flush_with_ranges(
     }
     y = 0 as u_int;
     while y < ctx.with_screen(|s| s.grid().sy) {
-        ctx.with_screen_mut(|s| {
-            while let Some(item) = s.write_rows_mut()[y as usize].items.pop_front() {
-                screen_write_free_citem(item);
-            }
-        });
+        ctx.with_screen_mut(|s| s.write_rows_mut()[y as usize].items.clear());
         y = y.wrapping_add(1);
     }
     ctx.scrolled = 0 as u_int;
@@ -2514,7 +2483,7 @@ fn screen_write_collect_insert(ctx: &mut screen_write_ctx) {
         }
         items.insert(before, item);
     });
-    ctx.item = Some(screen_write_get_citem());
+    ctx.item = Some(Box::default());
 }
 fn screen_write_collect_insert_clear(
     ctx: &mut screen_write_ctx,
@@ -3548,10 +3517,10 @@ mod write_cell_tests {
 #[cfg(test)]
 mod write_row_tests {
     use super::{
-        CLEAR, screen, screen_write_collect_insert, screen_write_collect_scroll,
-        screen_write_collect_trim, screen_write_current_item, screen_write_free_list,
-        screen_write_get_citem, screen_write_make_list, screen_write_recycle_items,
-        screen_write_start, screen_write_stop, u_int,
+        CLEAR, screen, screen_write_citem, screen_write_collect_insert,
+        screen_write_collect_scroll, screen_write_collect_trim, screen_write_current_item,
+        screen_write_free_list, screen_write_make_list, screen_write_start, screen_write_stop,
+        u_int,
     };
 
     #[test]
@@ -3565,7 +3534,7 @@ mod write_row_tests {
         for (index, row) in s.write_rows_mut().iter_mut().enumerate() {
             row.data.resize_with(4, || b'A' + index as u8);
             allocations.push(row.data.as_ptr());
-            let mut item = screen_write_get_citem();
+            let mut item = Box::<screen_write_citem>::default();
             item.bg = index as u_int;
             row.items.push_back(item);
         }
@@ -3608,7 +3577,7 @@ mod write_row_tests {
         s.write_rows_mut()[0].data.resize_with(6, || 1);
         s.write_rows_mut()[0]
             .items
-            .push_back(screen_write_get_citem());
+            .push_back(Box::default());
         let moved = s;
         drop(moved);
     }
@@ -3634,7 +3603,7 @@ mod write_row_tests {
                 ctx.with_screen(|s| assert_eq!(s.write_rows()[y].data.as_ptr(), *pointer));
             }
         }
-        ctx.with_screen_mut(|s| screen_write_recycle_items(&mut s.write_rows_mut()[0].items));
+        ctx.with_screen_mut(|s| s.write_rows_mut()[0].items.clear());
         for (x, used, wrapped) in [(0, 10, 1), (3, 3, 0)] {
             let item = screen_write_current_item(&mut ctx.item);
             item.x = x;
