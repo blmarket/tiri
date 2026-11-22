@@ -170,6 +170,7 @@ pub struct format_tree {
     pub tag: u_int,
     pub m: mouse_event,
     pub tree: format_entry_tree,
+    pub(crate) next_evaluation: u64,
 }
 
 impl format_tree {

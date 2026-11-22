@@ -20,8 +20,6 @@ pub(super) fn format_entry_tree_find<'a>(
 /// Evaluate without retaining an entry borrow: callbacks may replace or remove
 /// entries in this tree. As with the C API, callbacks must not destroy the tree.
 fn format_entry_ensure_value(ft: &mut format_tree, key: &CStr) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT_EVALUATION: AtomicU64 = AtomicU64::new(0);
     let (evaluation, callback) = {
         let Some(entry) = ft.tree.get_mut(key) else {
             return;
@@ -29,8 +27,9 @@ fn format_entry_ensure_value(ft: &mut format_tree, key: &CStr) {
         if !matches!(entry.state, FormatEntryState::Lazy(_)) {
             return;
         }
-        let evaluation = NEXT_EVALUATION
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        let evaluation = ft.next_evaluation;
+        ft.next_evaluation = evaluation
+            .checked_add(1)
             .expect("format evaluation identity exhausted");
         (
             evaluation,
