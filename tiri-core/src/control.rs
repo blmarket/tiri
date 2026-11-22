@@ -568,8 +568,8 @@ pub fn control_write_output(client: &ClientRef, wp: &Rc<RefCell<window_pane>>) {
     cp.offset = offset;
     cp.queued = queued;
 }
-pub fn next_control_guard_stamp(client: Option<&ClientRef>) -> (time_t, u_int) {
-    let number = client.map_or(0, |c| c.next_guard_number());
+pub fn next_control_guard_stamp() -> (time_t, u_int) {
+    let number = crate::server_client::ClientRegistry::next_guard_number();
     (crate::shared::time::unix_seconds(std::time::SystemTime::now()), number)
 }
 
@@ -577,7 +577,7 @@ fn control_error(client: ClientWeak, error: Option<CString>) {
     let Some(c) = client.upgrade() else {
         return;
     };
-    let (time, number) = next_control_guard_stamp(Some(&c));
+    let (time, number) = next_control_guard_stamp();
     if c.flags() & CLIENT_CONTROL as uint64_t != 0 {
         control_write_guard(&c, c"begin", time as ::core::ffi::c_long, number, 1);
     }

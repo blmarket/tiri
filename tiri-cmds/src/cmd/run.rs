@@ -170,8 +170,9 @@ where
             log_bytes(tmp.as_bytes())
         ));
     }
-    let guard_stamp = next_control_guard_stamp(saved_client.as_ref());
     drop(saved_client);
+
+    let guard_stamp = next_control_guard_stamp();
     let control_flags = i32::from(context.flags & CMDQ_STATE_CONTROL != 0);
     let suspended = std::cell::Cell::new(false);
     let mut was_parked = false;

@@ -182,6 +182,7 @@ impl client {
 pub struct ClientRegistry {
     ordered: Vec<ClientRef>,
     redraw_timer: Option<Timer>,
+    next_guard_number: u_int,
 }
 
 thread_local! {
@@ -189,11 +190,18 @@ thread_local! {
         std::cell::RefCell::new(ClientRegistry {
             ordered: Vec::new(),
             redraw_timer: None,
+            next_guard_number: 0,
         })
     };
 }
 
 impl ClientRegistry {
+    pub(crate) fn next_guard_number() -> u_int {
+        CLIENTS.with_borrow_mut(|registry| {
+            registry.next_guard_number = registry.next_guard_number.wrapping_add(1);
+            registry.next_guard_number
+        })
+    }
     fn arm_redraw_timer(timeout: Duration) {
         CLIENTS.with_borrow_mut(|registry| {
             if registry.redraw_timer.is_none() {
@@ -3106,8 +3114,8 @@ async fn server_client_default_command(client: ClientWeak) {
     }
 }
 fn server_client_command_done(client: ClientWeak) {
+    crate::control::next_control_guard_stamp();
     let c_owner = client.upgrade().expect("live client");
-    crate::control::next_control_guard_stamp(Some(&c_owner));
     let flags = c_owner.borrow().flags;
     if !flags & CLIENT_ATTACHED as uint64_t != 0 {
         c_owner.borrow_mut().flags |= CLIENT_EXIT as uint64_t;
