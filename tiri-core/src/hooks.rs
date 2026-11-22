@@ -54,12 +54,27 @@ impl Clone for HookCommandContext {
     }
 }
 
-#[derive(Default)]
 struct HooksEvents {
     events: Vec<CString>,
+    next_monitor: usize,
 }
 
 impl HooksEvents {
+    const fn new() -> Self {
+        Self {
+            events: Vec::new(),
+            next_monitor: 1,
+        }
+    }
+
+    fn next_monitor_id(&mut self) -> usize {
+        let id = self.next_monitor;
+        self.next_monitor = id
+            .checked_add(1)
+            .expect("hook monitor identity exhausted");
+        id
+    }
+
     fn contains(&self, name: &CStr) -> bool {
         self.events
             .iter()
@@ -85,7 +100,7 @@ pub struct hooks_data<'a> {
 
 thread_local! {
     static HOOK_EVENTS: std::cell::RefCell<HooksEvents> = const {
-        std::cell::RefCell::new(HooksEvents { events: Vec::new() })
+        std::cell::RefCell::new(HooksEvents::new())
     };
 }
 
@@ -556,17 +571,13 @@ pub fn hooks_monitor_add(
     fs: &Target,
     s_owner: Option<&SessionRef>,
 ) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT_MONITOR: AtomicUsize = AtomicUsize::new(1);
     hooks_monitor_remove(scope, name);
     if scope.with_entry(name, |_| ()).is_none() {
         scope.with_local(|table| {
             options_set_string(table, name, 0, |out| out.write_all(b""));
         });
     }
-    let generation = NEXT_MONITOR
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .expect("hook monitor identity exhausted");
+    let generation = HOOK_EVENTS.with_borrow_mut(HooksEvents::next_monitor_id);
     let mut fallback = Target::default();
     fallback.copy_from(fs);
     let callback_scope = scope.clone();
