@@ -2,7 +2,7 @@ use crate::compat::strtonum::strtonum;
 use crate::format::bytes::{cstr_copy_into, format_bytes, format_message_with};
 use crate::format::format_single_cstring;
 use crate::grid::grid_default_cell;
-use crate::hyperlinks::{hyperlinks_get, hyperlinks_put, HyperlinksRef};
+use crate::hyperlinks::{hyperlinks_get, hyperlinks_put};
 use crate::log::{fatalx, log_bytes, log_debug};
 use crate::shared::abi::{u_char, u_int, u_short};
 use crate::shared::grid::{GRID_ATTR_NOATTR, grid_cell, utf8_data};
@@ -89,18 +89,6 @@ pub(super) static style_default: style = style {
     default_type: STYLE_DEFAULT_BASE,
     link: 0 as u_int,
 };
-thread_local! {
-    static STYLE_HYPERLINKS: std::cell::RefCell<Option<HyperlinksRef>> = const { std::cell::RefCell::new(None) };
-}
-fn style_hyperlinks(create: bool) -> Option<HyperlinksRef> {
-    STYLE_HYPERLINKS.with(|slot| {
-        let mut owner = slot.borrow_mut();
-        if create && owner.is_none() {
-            *owner = Some(HyperlinksRef::new());
-        }
-        owner.clone()
-    })
-}
 fn style_set_range_string(sy: &mut style, s: &CStr) {
     cstr_copy_into(&mut sy.range_string, s);
 }
@@ -326,7 +314,8 @@ fn style_parse_token(sy: &mut style, base: &grid_cell, tmp: &[u8]) -> bool {
         if value.is_empty() {
             sy.link = 0 as u_int;
         } else {
-            let table = style_hyperlinks(true).expect("style hyperlink table");
+            let table =
+                crate::hyperlinks::hyperlinks_style_table(true).expect("style hyperlink table");
             let uri = style_cstring(value);
             sy.link = hyperlinks_put(&table, &uri, Some(&uri));
         }
@@ -582,7 +571,7 @@ pub fn style_link(sy: &style) -> Option<Box<hyperlinks_uri>> {
     if sy.link == 0 {
         return None;
     }
-    let table = style_hyperlinks(false)?;
+    let table = crate::hyperlinks::hyperlinks_style_table(false)?;
     let entry = hyperlinks_get(&table, sy.link)?;
     Some(Box::new(entry.clone()))
 }

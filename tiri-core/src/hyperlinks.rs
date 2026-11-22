@@ -36,6 +36,7 @@ struct QueuedHyperlink {
 struct HyperlinkHistory {
     next_external_id: i64,
     entries: VecDeque<QueuedHyperlink>,
+    style_table: Option<HyperlinksRef>,
 }
 
 thread_local! {
@@ -43,8 +44,18 @@ thread_local! {
         RefCell::new(HyperlinkHistory {
             next_external_id: 1,
             entries: VecDeque::new(),
+            style_table: None,
         })
     };
+}
+
+pub fn hyperlinks_style_table(create: bool) -> Option<HyperlinksRef> {
+    HYPERLINK_HISTORY.with_borrow_mut(|history| {
+        if create && history.style_table.is_none() {
+            history.style_table = Some(HyperlinksRef::new());
+        }
+        history.style_table.clone()
+    })
 }
 
 fn hyperlink_key(internal_id: &CStr, uri: &CStr, inner: u_int) -> HyperlinkKey {
