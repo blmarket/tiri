@@ -181,6 +181,7 @@ pub trait Client {
         data: &[u8],
     ) -> i32;
     fn register_file(&self, file: &Rc<std::cell::RefCell<crate::file::client_file>>);
+    fn next_file_stream(&self) -> ::core::ffi::c_int;
     fn unregister_file(
         &self,
         stream: i32,
@@ -786,6 +787,12 @@ impl Client for ClientRef {
     }
     fn register_file(&self, file: &Rc<std::cell::RefCell<crate::file::client_file>>) {
         crate::file::client_files_insert(&mut self.borrow_mut().files, file.clone());
+    }
+    fn next_file_stream(&self) -> ::core::ffi::c_int {
+        let mut c = self.borrow_mut();
+        let stream = c.next_file_stream;
+        c.next_file_stream += 1;
+        stream
     }
     fn unregister_file(
         &self,

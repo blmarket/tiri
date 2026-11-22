@@ -103,8 +103,8 @@ int_message! {
 pub const BEV_EVENT_ERROR: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
 pub const EVBUFFER_ERROR: ::core::ffi::c_int = BEV_EVENT_ERROR;
 
-thread_local! {
-    static FILE_NEXT_STREAM: std::cell::Cell<::core::ffi::c_int> = const { std::cell::Cell::new(3) };
+fn next_file_stream(client_owner: Option<&ClientRef>) -> u_int {
+    client_owner.map_or(3, |owner| owner.next_file_stream()) as u_int
 }
 
 fn file_set_path(cf: &mut client_file, path: CString) {
@@ -492,9 +492,7 @@ fn file_write_impl(
     let mut current_block: u64;
     let mut msglen: size_t = 0;
     let mut fd: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-    let fresh0 = FILE_NEXT_STREAM.get();
-    FILE_NEXT_STREAM.set(fresh0 + 1);
-    let mut stream: u_int = fresh0 as u_int;
+    let mut stream: u_int = next_file_stream(client_owner);
     let transfer_owner = file_create_with_client(client_owner, stream as ::core::ffi::c_int, None);
     let mut guard = transfer_owner.borrow_mut();
     let cf = &mut *guard;
@@ -621,9 +619,7 @@ fn file_read_impl(
 ) -> Rc<RefCell<client_file>> {
     let mut current_block: u64;
     let mut fd: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
-    let fresh1 = FILE_NEXT_STREAM.get();
-    FILE_NEXT_STREAM.set(fresh1 + 1);
-    let mut stream: u_int = fresh1 as u_int;
+    let mut stream: u_int = next_file_stream(client_owner);
     let transfer_owner = file_create_with_client(client_owner, stream as ::core::ffi::c_int, None);
     transfer_owner.borrow_mut().read.active = true;
     let cb = init(&transfer_owner);
