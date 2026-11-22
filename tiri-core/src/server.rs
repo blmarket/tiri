@@ -99,15 +99,13 @@ thread_local! {
             idx: 0,
         })
     };
-    static CURRENT_TIME: std::cell::Cell<time_t> = const { std::cell::Cell::new(0) };
 }
 /// The server process, while the server runs.
 pub fn server_proc() -> refbox::Weak<tmuxproc> {
     SERVER_PROC.with_borrow(Clone::clone)
 }
-/// The time sampled when the server loop started.
 pub fn current_time() -> time_t {
-    CURRENT_TIME.get()
+    crate::shared::time::unix_seconds(std::time::SystemTime::now())
 }
 pub fn server_set_marked(
     s_owner: Option<&SessionRef>,
@@ -287,9 +285,6 @@ pub fn server_start(
 }
 fn server_loop() -> ::core::ffi::c_int {
     let mut c: Option<ClientRef> = None;
-    CURRENT_TIME.set(crate::shared::time::unix_seconds(
-        std::time::SystemTime::now(),
-    ));
     loop {
         let mut ran = reactor::drain_server_commands();
         let mut registry_c_owner = ClientRegistry::first();
