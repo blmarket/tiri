@@ -242,7 +242,7 @@ pub fn server_start(
     // The registry owns the client; this reference only reports a startup
     // cause and is released before the loop, so it never outlives a loss.
     let c: Option<ClientRef> = match fd {
-        Some(fd) => Some(ClientRef::create(fd)),
+        Some(fd) => Some(ClientRef::create(&server_proc(), fd)),
         None => {
             OptionsScope::GlobalServer.with_local(|oo| {
                 options_set_number(oo, c"exit-empty", 0 as ::core::ffi::c_longlong);
@@ -415,7 +415,7 @@ fn server_accept(result: io::Result<OwnedFd>) {
     if SERVER_EXIT.get() {
         return;
     }
-    let c = Some(ClientRef::create(socket));
+    let c = Some(ClientRef::create(&server_proc(), socket));
     if server_acl_join(c.as_ref().expect("live client")) == 0 {
         c.as_ref()
             .expect("live client")

@@ -444,13 +444,12 @@ mod run_shell_tests {
     };
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
+    use crate::test_runtime::TestRuntime;
     use std::cell::Cell;
     use std::process::ExitStatus;
     use std::time::Instant;
     use tiri_core::reactor::running_server_command;
     use tiri_core::server_client::Client as _;
-    use tiri_core::server_client::queue_test_clients as clients;
-    use tiri_core::server_client::queue_test_clients::return_value;
     use tiri_core::shared::client::CLIENT_DEAD;
 
     fn append_flag(owner: Option<&ClientRef>) -> Rc<Cell<bool>> {
@@ -466,7 +465,7 @@ mod run_shell_tests {
     }
 
     fn append_job_wait(
-        runtime: &mut tiri_core::reactor::TestRuntime,
+        runtime: &mut TestRuntime,
         owner: &ClientRef,
         client: ClientRef,
     ) -> (Weak<()>, impl FnOnce(JobCompletion)) {
@@ -499,8 +498,7 @@ mod run_shell_tests {
 
     #[test]
     fn a_zero_delay_runs_the_timer_body_one_runtime_turn_later() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         {
             let head = spawn_invocation(None, |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(cmd_run_shell_wait(
@@ -523,8 +521,7 @@ mod run_shell_tests {
 
     #[test]
     fn a_delay_resumes_at_its_deadline() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         {
             let delay = Duration::from_millis(50);
             let start = Instant::now();
@@ -554,11 +551,10 @@ mod run_shell_tests {
 
     #[test]
     fn dropping_the_item_during_the_delay_cancels_the_timer() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         {
-            let owner = clients::with_queue();
-            let other = clients::with_queue();
+            let owner = runtime.client();
+            let other = runtime.client();
             let captured = other.clone();
             let head = spawn_invocation(Some(&owner), move |cmd_ref, cmd_ctx, execution_client, _, _, _, on_event| {
                 Box::pin(cmd_run_shell_wait(
@@ -573,9 +569,9 @@ mod run_shell_tests {
             });
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(head.upgrade().is_some());
-            drop(owner);
+            runtime.disconnect(owner);
             assert!(head.upgrade().is_none());
-            assert_eq!(Rc::strong_count(&other), 1, "the data is released");
+            assert_eq!(Rc::strong_count(&other), 2, "the data is released");
             let start = Instant::now();
             runtime.poll(Some(Duration::from_secs(2))).unwrap();
             assert!(start.elapsed() < Duration::from_secs(1));
@@ -585,31 +581,29 @@ mod run_shell_tests {
 
     #[test]
     fn job_completion_reports_before_the_queue_resumes() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         owner.set_return_value(7);
         let (head, done) = append_job_wait(&mut runtime, &owner, owner.clone());
         let ran = append_flag(Some(&owner));
         assert!(head.upgrade().is_some());
         done(exited(0));
-        assert_eq!(return_value(&owner), 0);
+        assert_eq!(owner.return_value(), 0);
         assert!(head.upgrade().is_some() && !ran.get());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert_eq!(return_value(&owner), 0);
+        assert_eq!(owner.return_value(), 0);
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
     #[test]
     fn a_lost_client_is_freed_once_its_job_completes() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let (head, done) = append_job_wait(&mut runtime, &owner, owner.clone());
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(client.upgrade().is_some());
         done(exited(0));
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
@@ -619,13 +613,12 @@ mod run_shell_tests {
 
     #[test]
     fn a_job_freed_unfinished_releases_the_data_and_parks() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let (head, done) = append_job_wait(&mut runtime, &owner, owner.clone());
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(client.upgrade().is_some());
         drop(done);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();

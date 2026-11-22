@@ -216,16 +216,15 @@ mod confirm_before_tests {
     use crate::cmd::cmd_list_new;
     use crate::cmd::invocation::ExecOutcome;
     use crate::cmd::run::test_harness::spawn_invocation;
+    use crate::test_runtime::TestRuntime;
     use std::cell::Cell;
     use std::rc::Weak;
     use tiri_core::server_client::Client as _;
-    use tiri_core::server_client::queue_test_clients as clients;
-    use tiri_core::server_client::queue_test_clients::return_value;
     use tiri_core::shared::client::CLIENT_DEAD;
     use tiri_core::shared::prompt::PROMPT_KEY_NOT_HANDLED;
 
     fn append_wait(
-        runtime: &mut tiri_core::reactor::TestRuntime,
+        runtime: &mut TestRuntime,
         owner: &ClientRef,
         default_yes: bool,
     ) -> (Weak<()>, status_prompt_input_cb, Weak<cmd_list>) {
@@ -254,8 +253,7 @@ mod confirm_before_tests {
 
     #[test]
     fn the_answer_schedules_the_continuation() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         for (default_yes, answer, confirmed) in [
             (false, Some(c"y"), true),
             (false, Some(c"n"), false),
@@ -263,7 +261,7 @@ mod confirm_before_tests {
             (true, Some(c"\r"), true),
             (true, None, false),
         ] {
-            let owner = clients::with_queue();
+            let owner = runtime.client();
             let (head, callback, list) = append_wait(&mut runtime, &owner, default_yes);
             let mut callback = callback.expect("confirmation callback");
             let ran = append_flag(&owner);
@@ -272,7 +270,7 @@ mod confirm_before_tests {
                 callback(Some(&owner), answer, PROMPT_KEY_NOT_HANDLED),
                 PROMPT_CLOSE
             );
-            assert_eq!(return_value(&owner), (!confirmed).into());
+            assert_eq!(owner.return_value(), (!confirmed).into());
             assert!(head.upgrade().is_some() && !ran.get());
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert!(list.upgrade().is_none(), "the continuation finished");
@@ -284,9 +282,8 @@ mod confirm_before_tests {
 
     #[test]
     fn a_prompt_freed_unanswered_releases_the_data_and_parks() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let (head, callback, list) = append_wait(&mut runtime, &owner, false);
         let ran = append_flag(&owner);
         owner.set_return_value(-1);
@@ -294,22 +291,21 @@ mod confirm_before_tests {
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(list.upgrade().is_none(), "the command list is released");
         assert!(head.upgrade().is_some() && !ran.get());
-        assert_eq!(return_value(&owner), -1);
+        assert_eq!(owner.return_value(), -1);
         owner.update_flags(CLIENT_DEAD as u64, 0);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(head.upgrade().is_none());
     }
 
     #[test]
     fn an_answer_after_the_waiting_client_is_freed_queues_nothing() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
-        let answering = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
+        let answering = runtime.client();
         let (head, callback, list) = append_wait(&mut runtime, &owner, false);
         owner.update_flags(CLIENT_DEAD as u64, 0);
         let client = Rc::downgrade(&owner);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none() && list.upgrade().is_none());
         assert_eq!(
@@ -325,10 +321,9 @@ mod confirm_before_tests {
 
     #[test]
     fn a_background_confirmation_is_appended_to_the_answering_client() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         for answer in [c"n", c"y"] {
-            let answering = clients::with_queue();
+            let answering = runtime.client();
             answering.enqueue(std::future::pending());
             let commands = Rc::new(cmd_list_new());
             let list = Rc::downgrade(&commands);
@@ -338,7 +333,7 @@ mod confirm_before_tests {
             assert_eq!(list.upgrade().is_some(), answer == c"y");
             runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
             assert_eq!(list.upgrade().is_some(), answer == c"y");
-            drop(answering);
+            runtime.disconnect(answering);
             assert!(list.upgrade().is_none());
         }
     }

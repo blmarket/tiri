@@ -133,10 +133,11 @@ mod load_buffer_tests {
         file_read_with_completion,
     };
     use crate::cmd::run::test_harness::spawn_invocation;
+    use crate::test_runtime::TestRuntime;
     use std::rc::{Rc, Weak};
     use std::time::Duration;
     use tiri_core::paste::{paste_buffer_data, paste_get_name};
-    use tiri_core::server_client::{Client as _, queue_test_clients as clients};
+    use tiri_core::server_client::Client as _;
     use tiri_core::tiri_buffer::SegmentedBuf;
 
     fn buffer(name: &CStr) -> Option<Vec<u8>> {
@@ -146,7 +147,7 @@ mod load_buffer_tests {
     }
 
     fn append_load(
-        runtime: &mut tiri_core::reactor::TestRuntime,
+        runtime: &mut TestRuntime,
         owner: &ClientRef,
         done: impl std::future::Future<Output = Option<Result<(), CString>>> + 'static,
     ) -> Weak<()> {
@@ -159,9 +160,8 @@ mod load_buffer_tests {
 
     #[test]
     fn a_reported_file_is_stored_before_the_command_resumes() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
         let head = append_load(&mut runtime, &owner, rx);
         assert!(buffer(c"loaded").is_none());
@@ -183,13 +183,12 @@ mod load_buffer_tests {
 
     #[test]
     fn a_local_file_completion_is_scheduled() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         {
             let path = std::env::temp_dir().join(format!("tiri-load-{}", std::process::id()));
             std::fs::write(&path, b"local").unwrap();
             let path = CString::new(path.into_os_string().into_encoded_bytes()).unwrap();
-            let owner = clients::with_queue();
+            let owner = runtime.client();
             let wait = file_read_with_completion(None, &path, move |outcome| {
                 cmd_load_buffer_done(Some(c"local"), None, outcome)
             });
@@ -206,10 +205,9 @@ mod load_buffer_tests {
 
     #[test]
     fn a_dead_file_client_releases_the_target_client_and_parks() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
-        let client = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
+        let client = runtime.client();
         client.update_flags(tiri_core::shared::client::CLIENT_DEAD as u64, 0);
         let clipboard_client = owner.clone();
         let wait = file_read_with_completion(Some(&client), c"-", move |outcome| {
@@ -217,10 +215,10 @@ mod load_buffer_tests {
         });
         let head = append_load(&mut runtime, &owner, wait);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert_eq!(Rc::strong_count(&owner), 1, "the data is released");
+        assert_eq!(Rc::strong_count(&owner), 2, "the data is released");
         assert!(head.upgrade().is_some(), "the command stays blocked");
         let client = Rc::downgrade(&owner);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
         assert!(buffer(c"lost").is_none(), "the body does not run");

@@ -14,8 +14,6 @@ pub use crate::window_pane::{
     InputRequestReply, WindowPane, input_init, input_parse_screen, input_pending,
     input_request_reply, input_set_buffer_size, window_mode, window_mode_entry, window_pane,
 };
-#[cfg(feature = "test-support")]
-pub use crate::window_pane::{input_wait_tests, wait_close_tests};
 pub use crate::winlink::{
     winlink_add, winlink_clear_flags, winlink_count, winlink_find_by_index, winlink_find_by_window,
     winlink_find_by_window_id, winlink_index, winlink_next, winlink_next_by_number,

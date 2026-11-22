@@ -47,17 +47,17 @@ pub(crate) async fn yield_now() {
     .await
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub struct TestRuntime(Option<tiri_rt::Runtime>);
+#[cfg(test)]
+pub(crate) struct TestRuntime(Option<tiri_rt::Runtime>);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TestRuntime {
     pub fn new() -> std::io::Result<Self> {
         tiri_rt::Runtime::new().map(|runtime| Self(Some(runtime)))
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl std::ops::Deref for TestRuntime {
     type Target = tiri_rt::Runtime;
 
@@ -66,14 +66,14 @@ impl std::ops::Deref for TestRuntime {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl std::ops::DerefMut for TestRuntime {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.0.as_mut().unwrap()
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl Drop for TestRuntime {
     fn drop(&mut self) {
         shutdown_runtime(self.0.take().unwrap());

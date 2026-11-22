@@ -1,6 +1,7 @@
 use crate::options::OptionsScope;
 use crate::session::Session as _;
 use crate::shared::client::{ClientRef, ClientWeak};
+use crate::shared::process::tmuxproc;
 use crate::shared::session::SessionRef;
 use crate::shared::window::WindowRef;
 use crate::window::Window as _;
@@ -56,7 +57,7 @@ use crate::resize::{recalculate_size, recalculate_sizes};
 use crate::screen::screen_mode_display;
 use crate::screen_redraw::{redraw_pane, redraw_pane_scrollbar, redraw_screen};
 use crate::server::{
-    current_time, server_add_accept, server_add_message, server_proc, server_update_socket,
+    current_time, server_add_accept, server_add_message, server_update_socket,
 };
 use crate::server_fn::{
     server_check_unattached, server_redraw_window_borders, server_status_window,
@@ -381,7 +382,7 @@ fn server_client_timer(client: &ClientRef, delay: Duration, callback: fn(&Client
     })
     .expect("arm timer")
 }
-fn server_client_create(fd: OwnedFd) -> ClientRef {
+fn server_client_create(process: &refbox::Weak<tmuxproc>, fd: OwnedFd) -> ClientRef {
     let mut i: u_int = 0;
     setblocking(fd.as_fd(), 0);
     let mut owner = client::new();
@@ -392,7 +393,7 @@ fn server_client_create(fd: OwnedFd) -> ClientRef {
                 server_client_dispatch(&owner, message);
             }
         });
-    let peer = proc_add_peer(&server_proc(), fd, dispatch);
+    let peer = proc_add_peer(process, fd, dispatch);
     let keytable = key_bindings_get_table(c"root", 1);
     {
         let mut c = owner.borrow_mut();
@@ -2584,7 +2585,7 @@ fn server_client_check_exit(client_owner: &ClientRef, force: ::core::ffi::c_int)
     let c = client_owner.borrow();
     match c.exit_type as ::core::ffi::c_uint {
         0 => {
-            let mut data = Vec::from(c.retval.to_ne_bytes());
+            let mut data = Vec::from(client_owner.return_value().to_ne_bytes());
             if !c.exit_message.is_none() {
                 data.extend_from_slice(
                     (c.exit_message)
@@ -3800,8 +3801,8 @@ impl Drop for client {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod queue_test_clients {
+#[cfg(test)]
+pub(crate) mod queue_test_clients {
     use super::{ClientRef, SessionRef, client};
 
     pub fn with_queue() -> ClientRef {
@@ -3814,14 +3815,10 @@ pub mod queue_test_clients {
     pub fn attach(owner: &ClientRef, session: Option<&SessionRef>) {
         owner.borrow_mut().set_session(session);
     }
-
-    pub fn return_value(owner: &ClientRef) -> i32 {
-        owner.borrow().retval
-    }
 }
 
-#[cfg(feature = "test-support")]
-pub mod lost_queue_tests {
+#[cfg(test)]
+mod lost_queue_tests {
     use super::{
         client, enqueue, queue_test_clients, server_client_retire, uint64_t, ClientRef, Rc,
         CLIENT_DEAD,
@@ -3845,7 +3842,8 @@ pub mod lost_queue_tests {
         });
     }
 
-    pub fn dropping_a_lost_client_drops_its_suspended_future() {
+    #[test]
+    fn dropping_a_lost_client_drops_its_suspended_future() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = queue_test_clients::with_queue();
         let (tx, rx) = tiri_rt::oneshot::channel::<()>();
@@ -3897,7 +3895,8 @@ pub mod lost_queue_tests {
         (client, head)
     }
 
-    pub fn a_completed_future_may_release_its_own_client() {
+    #[test]
+    fn a_completed_future_may_release_its_own_client() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let (tx, mut rx) = tiri_rt::oneshot::channel::<()>();
         let ran = Rc::new(Cell::new(false));
@@ -3916,7 +3915,8 @@ pub mod lost_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn a_body_may_release_its_own_client_while_polled() {
+    #[test]
+    fn a_body_may_release_its_own_client_while_polled() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let (tx, rx) = tiri_rt::oneshot::channel::<()>();
         let ran = Rc::new(Cell::new(false));
@@ -3936,7 +3936,8 @@ pub mod lost_queue_tests {
         assert!(head.upgrade().is_none());
     }
 
-    pub fn dropping_a_lost_client_cancels_a_file_backed_wait() {
+    #[test]
+    fn dropping_a_lost_client_cancels_a_file_backed_wait() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();
@@ -3999,7 +4000,8 @@ pub mod lost_queue_tests {
         (head, released)
     }
 
-    pub fn a_client_retired_inside_a_callback_is_freed_from_dispatch() {
+    #[test]
+    fn a_client_retired_inside_a_callback_is_freed_from_dispatch() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = queue_test_clients::with_queue();
         let client = Rc::downgrade(&owner);
@@ -4018,7 +4020,8 @@ pub mod lost_queue_tests {
         assert!(client.upgrade().is_none());
     }
 
-    pub fn retiring_a_lost_client_cancels_its_suspended_item_from_dispatch() {
+    #[test]
+    fn retiring_a_lost_client_cancels_its_suspended_item_from_dispatch() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();
@@ -4035,7 +4038,8 @@ pub mod lost_queue_tests {
         }
     }
 
-    pub fn runtime_shutdown_releases_a_pending_retirement() {
+    #[test]
+    fn runtime_shutdown_releases_a_pending_retirement() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         {
             let owner = queue_test_clients::with_queue();

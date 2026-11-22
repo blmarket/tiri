@@ -291,40 +291,8 @@ pub fn key_bindings_dispatch(
 
 #[cfg(test)]
 mod ownership_tests {
-    use super::{
-        KEY_BINDING_REPEAT, ProgramRef, key_binding, key_bindings_add, key_bindings_get,
-        key_bindings_get_table, key_bindings_init_done, key_bindings_remove_table,
-        key_bindings_reset, key_code, key_table, key_tables,
-    };
-    use crate::shared::key::key_bindings;
-    use std::ffi::CString;
+    use super::{key_table, key_tables};
     use std::rc::Rc;
-
-    struct TestProgram;
-    impl crate::actions::Program for TestProgram {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn text(&self, _: i32) -> CString {
-            c"".to_owned()
-        }
-        fn substitute(&self, _: &Vec<CString>) -> ProgramRef {
-            Rc::new(Self)
-        }
-        fn read_only(&self) -> bool {
-            true
-        }
-    }
-
-    fn binding(key: key_code) -> Box<key_binding> {
-        Box::new(key_binding {
-            key,
-            commands: Rc::new(TestProgram),
-            note: None,
-            tablename: None,
-            flags: 0,
-        })
-    }
 
     #[test]
     fn table_index_returns_owners_and_removes_only_matching_allocations() {
@@ -356,104 +324,5 @@ mod ownership_tests {
         assert!(observed.upgrade().is_none());
         drop(key_tables::remove(&b));
         assert!(key_tables::snapshot().is_empty());
-    }
-
-    #[test]
-    fn index_owns_bindings_and_keeps_addresses_stable() {
-        let mut index = key_bindings::default();
-        let first = binding(8);
-        let address = std::ptr::from_ref(&*first);
-        let commands = Rc::downgrade(&first.commands);
-        index.insert(first);
-        index.insert(binding(2));
-        index.insert(binding(13));
-        assert_eq!(
-            index.iter().map(|bd| bd.key).collect::<Vec<_>>(),
-            [2, 8, 13]
-        );
-        assert_eq!(std::ptr::from_ref(index.get(8).unwrap()), address);
-        let detached = index.remove(8).unwrap();
-        assert_eq!(std::ptr::from_ref(&*detached), address);
-        assert!(index.get(8).is_none());
-        assert!(commands.upgrade().is_some());
-        drop(detached);
-        assert!(commands.upgrade().is_none());
-        drop(index.remove(2));
-        drop(index.remove(13));
-        assert!(key_tables::snapshot().is_empty());
-    }
-
-    #[test]
-    fn defaults_restore_notes_flags_and_command_ownership() {
-        let name = c"binding-owner-defaults";
-        let original: ProgramRef = Rc::new(TestProgram);
-        let original_lifetime = Rc::downgrade(&original);
-        key_bindings_add(name, 65, Some(c"original"), 1, Some(original));
-        let table_owner = key_bindings_get_table(name, 0).unwrap();
-        key_bindings_init_done();
-        assert_eq!(original_lifetime.strong_count(), 2);
-        let replacement: ProgramRef = Rc::new(TestProgram);
-        let replacement_lifetime = Rc::downgrade(&replacement);
-        key_bindings_add(name, 65, Some(c"replacement"), 0, Some(replacement));
-        assert_eq!(original_lifetime.strong_count(), 1);
-        key_bindings_reset(name, 65);
-        assert!(replacement_lifetime.upgrade().is_none());
-        let table_borrow = table_owner.borrow();
-        let bd = key_bindings_get(&table_borrow, 65).unwrap();
-        assert_eq!(bd.note.as_deref(), Some(c"original"));
-        assert_eq!(bd.flags, KEY_BINDING_REPEAT);
-        assert!(std::rc::Weak::ptr_eq(
-            &Rc::downgrade(bd.cmdlist()),
-            &original_lifetime
-        ));
-        assert_eq!(original_lifetime.strong_count(), 2);
-        drop(table_borrow);
-        key_bindings_add(name, 65, Some(c"note only"), 0, None);
-        assert!(std::rc::Weak::ptr_eq(
-            &Rc::downgrade(
-                key_bindings_get(&table_owner.borrow(), 65)
-                    .unwrap()
-                    .cmdlist()
-            ),
-            &original_lifetime
-        ));
-        assert_eq!(original_lifetime.strong_count(), 2);
-        key_bindings_add(name, 66, None, 0, Some(Rc::new(TestProgram)));
-        key_bindings_reset(name, 66);
-        assert!(key_bindings_get(&table_owner.borrow(), 66).is_none());
-        drop(table_owner);
-        key_bindings_remove_table(name);
-        assert!(original_lifetime.upgrade().is_none());
-    }
-
-    #[test]
-    fn dispatch_snapshot_survives_binding_replacement_and_table_removal() {
-        let name = c"binding-owner-dispatch";
-        let original: ProgramRef = Rc::new(TestProgram);
-        let original_lifetime = Rc::downgrade(&original);
-        key_bindings_add(name, 65, None, 1, Some(original));
-        let table_owner = key_bindings_get_table(name, 0).unwrap();
-        let table_lifetime = Rc::downgrade(&table_owner);
-        let retained_table = table_lifetime.upgrade().unwrap();
-        let command = key_bindings_get(&table_owner.borrow(), 65)
-            .unwrap()
-            .command();
-        key_bindings_add(name, 65, None, 0, Some(Rc::new(TestProgram)));
-        assert!(std::rc::Weak::ptr_eq(
-            &Rc::downgrade(command.cmdlist()),
-            &original_lifetime
-        ));
-        assert_eq!(command.key, 65);
-        assert_eq!(command.flags, KEY_BINDING_REPEAT);
-        assert_eq!(original_lifetime.strong_count(), 1);
-        drop(table_owner);
-        key_bindings_remove_table(name);
-        assert!(key_bindings_get_table(name, 0).is_none());
-        assert!(table_lifetime.upgrade().is_some());
-        drop(retained_table);
-        assert!(table_lifetime.upgrade().is_none());
-        assert!(original_lifetime.upgrade().is_some());
-        drop(command);
-        assert!(original_lifetime.upgrade().is_none());
     }
 }

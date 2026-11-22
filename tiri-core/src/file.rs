@@ -1,5 +1,5 @@
-#[cfg(feature = "test-support")]
-pub mod completion_tests;
+#[cfg(test)]
+mod completion_tests;
 mod model;
 mod stream;
 use model::FileRegistration;

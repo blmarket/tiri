@@ -16,7 +16,7 @@ use std::ffi::{CStr, CString};
 use std::future::Future;
 use tiri_buffer::SegmentedBuf;
 
-pub struct Waiter {
+struct Waiter {
     client: ClientWeak,
     done: crate::tiri_rt::oneshot::Sender<()>,
 }
@@ -32,31 +32,24 @@ impl Waiter {
         (Self { client, done }, wait)
     }
 
-    pub fn client(&self) -> Option<ClientRef> {
+    fn client(&self) -> Option<ClientRef> {
         self.client.upgrade()
     }
 
-    pub fn is_cancelled(&self) -> bool {
+    fn is_cancelled(&self) -> bool {
         self.done.is_closed()
     }
 
-    pub fn resume(self) {
+    fn resume(self) {
         let _ = self.done.send(());
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn detached(client: ClientWeak) -> (Self, crate::tiri_rt::oneshot::Receiver<()>) {
-        let (done, receiver) = crate::tiri_rt::oneshot::channel();
-        (Self { client, done }, receiver)
     }
 }
 
-#[repr(C)]
-pub struct wait_channel {
-    pub locked: ::core::ffi::c_int,
-    pub woken: ::core::ffi::c_int,
-    pub waiters: Vec<Waiter>,
-    pub lockers: Vec<Waiter>,
+struct wait_channel {
+    locked: ::core::ffi::c_int,
+    woken: ::core::ffi::c_int,
+    waiters: Vec<Waiter>,
+    lockers: Vec<Waiter>,
 }
 
 struct wait_channels {
@@ -481,29 +474,8 @@ pub fn wait_for_flush() {
     wait_items_continue_all(waiters);
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support {
-    pub use super::Waiter;
-    use super::{
-        CStr, EventSinkId, WAIT_CHANNELS, WAIT_EVENT_ITEMS, wait_channel, wait_channel_add,
-    };
-
-    pub fn channel<R>(name: &CStr, f: impl FnOnce(&wait_channel) -> R) -> Option<R> {
-        WAIT_CHANNELS.with_borrow(|channels| channels.entries.get(name).map(f))
-    }
-
-    pub fn with_channel_mut<R>(name: &CStr, f: impl FnOnce(&mut wait_channel) -> R) -> R {
-        WAIT_CHANNELS.with_borrow_mut(|channels| f(wait_channel_add(channels, name)))
-    }
-
-    pub fn event_sinks() -> Vec<EventSinkId> {
-        WAIT_EVENT_ITEMS.with_borrow(|items| items.iter().map(|wei| wei.sink.0).collect())
-    }
-
-    pub fn event_waiter_cancelled(index: usize) -> bool {
-        WAIT_EVENT_ITEMS.with_borrow(|items| items[index].waiter.is_cancelled())
-    }
-}
+#[cfg(test)]
+mod queue_tests;
 
 #[cfg(test)]
 mod tests {

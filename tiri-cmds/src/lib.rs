@@ -1,4 +1,3 @@
-#![cfg_attr(test, feature(local_waker))]
 #![deny(clippy::await_holding_refcell_ref)]
 #![allow(non_camel_case_types)]
 #![allow(non_snake_case)]
@@ -25,4 +24,10 @@ pub fn argv_starts_server(argv: &[std::ffi::CString]) -> bool {
 }
 
 #[cfg(test)]
+mod boundary_tests;
+
+#[cfg(test)]
 mod command_registration;
+
+#[cfg(test)]
+mod test_runtime;

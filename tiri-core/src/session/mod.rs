@@ -746,8 +746,8 @@ fn session_update_history(owner: &SessionRef) {
 }
 
 /// An unregistered session with no windows or options, for tests elsewhere.
-#[cfg(any(test, feature = "test-support"))]
-pub fn session_new_for_test() -> SessionRef {
+#[cfg(test)]
+pub(crate) fn session_new_for_test() -> SessionRef {
     session::new()
 }
 

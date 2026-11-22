@@ -5,7 +5,8 @@ use crate::reactor::enqueue;
 use crate::server_client::Client as _;
 use std::cell::Cell;
 
-pub fn local_completion_can_be_cancelled_after_runtime_shutdown() {
+#[test]
+fn local_completion_can_be_cancelled_after_runtime_shutdown() {
     let mut runtime = crate::reactor::TestRuntime::new().unwrap();
     {
         let data = Rc::new(());
@@ -37,7 +38,8 @@ pub fn local_completion_can_be_cancelled_after_runtime_shutdown() {
     }
 }
 
-pub fn dropping_a_lost_client_cancels_its_local_write() {
+#[test]
+fn dropping_a_lost_client_cancels_its_local_write() {
     let mut runtime = crate::reactor::TestRuntime::new().unwrap();
     {
         let owner = crate::server_client::queue_test_clients::with_queue();
@@ -73,7 +75,8 @@ pub fn dropping_a_lost_client_cancels_its_local_write() {
     drop(runtime);
 }
 
-pub fn a_dead_file_client_leaves_its_command_blocked() {
+#[test]
+fn a_dead_file_client_leaves_its_command_blocked() {
     let mut runtime = crate::reactor::TestRuntime::new().unwrap();
     {
         let owner = crate::server_client::queue_test_clients::with_queue();

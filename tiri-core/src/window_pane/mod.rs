@@ -141,7 +141,7 @@ impl PaneWaiter {
         (Self { client, done }, wait)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     pub(super) fn is_cancelled(&self) -> bool {
         self.done.is_closed()
     }
@@ -2165,10 +2165,10 @@ mod pane_prompt_data_tests {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub mod wait_close_tests {
+#[cfg(test)]
+mod wait_close_tests {
     use super::{
-        pid_t, pty, window_pane, window_pane_tree, ClientRef, ExitStatusExt, Rc, Weak, WindowPane,
+        pid_t, pty, window_pane, window_pane_tree, Client, ClientRef, ExitStatusExt, Rc, Weak, WindowPane,
         PANE_EXITED, SIGHUP,
     };
     use crate::reactor::enqueue;
@@ -2226,7 +2226,7 @@ pub mod wait_close_tests {
         let head = waiting_head(runtime, owner, &pane, &ran);
         assert!(pane.process_exited(pid, ExitStatus::from_raw(status)));
         assert!(pane.borrow().wait_close.is_none());
-        let retval = clients::return_value(owner);
+        let retval = owner.return_value();
         assert!(!ran.get());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
@@ -2235,7 +2235,8 @@ pub mod wait_close_tests {
         retval
     }
 
-    pub fn process_exit_reports_its_status_to_a_sessionless_waiter_and_resumes_it() {
+    #[test]
+    fn process_exit_reports_its_status_to_a_sessionless_waiter_and_resumes_it() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         assert_eq!(reap(&mut runtime, &owner, 4242, 5 << 8), 5);
@@ -2252,21 +2253,23 @@ pub mod wait_close_tests {
         clients::attach(&owner, None);
     }
 
-    pub fn destroying_a_waited_pane_before_its_exit_reports_sighup() {
+    #[test]
+    fn destroying_a_waited_pane_before_its_exit_reports_sighup() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let ran = Rc::new(Cell::new(false));
         let pane = draining_pane(4245);
         let head = waiting_head(&mut runtime, &owner, &pane, &ran);
         pane.destroy();
-        assert_eq!(clients::return_value(&owner), 128 + SIGHUP);
+        assert_eq!(owner.return_value(), 128 + SIGHUP);
         assert!(!ran.get());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
         assert!(ran.get());
     }
 
-    pub fn a_cancelled_waiter_keeps_an_exited_pane_until_its_status_is_ready() {
+    #[test]
+    fn a_cancelled_waiter_keeps_an_exited_pane_until_its_status_is_ready() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let ran = Rc::new(Cell::new(false));
@@ -2297,8 +2300,8 @@ pub mod wait_close_tests {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub mod input_wait_tests {
+#[cfg(test)]
+mod input_wait_tests {
     use super::{
         uint64_t, window_pane, window_pane_input_complete, window_pane_input_ended,
         window_pane_tree, Client, ClientRef, Rc, Weak, WindowPane,
@@ -2325,7 +2328,8 @@ pub mod input_wait_tests {
         owner.flags() & crate::shared::client::CLIENT_EXIT as uint64_t != 0
     }
 
-    pub fn input_ending_with_its_pane_resumes_the_command() {
+    #[test]
+    fn input_ending_with_its_pane_resumes_the_command() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let pane = window_pane::new();
@@ -2344,7 +2348,8 @@ pub mod input_wait_tests {
         assert!(!exiting(&owner));
     }
 
-    pub fn input_ending_after_its_pane_is_gone_exits_the_client_and_parks() {
+    #[test]
+    fn input_ending_after_its_pane_is_gone_exits_the_client_and_parks() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let pane = window_pane::new();
@@ -2358,12 +2363,13 @@ pub mod input_wait_tests {
             .is_ok());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(exiting(&owner));
-        assert_eq!(clients::return_value(&owner), 1);
+        assert_eq!(owner.return_value(), 1);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_some(), "nothing after the input runs");
     }
 
-    pub fn a_dead_file_client_parks_without_exiting() {
+    #[test]
+    fn a_dead_file_client_parks_without_exiting() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let owner = clients::with_queue();
         let (tx, rx) = tiri_rt::oneshot::channel();

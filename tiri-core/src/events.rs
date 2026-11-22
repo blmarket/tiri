@@ -124,8 +124,8 @@ pub fn events_remove_sink(id: EventSinkId) {
     drop(events::remove_sink(id));
 }
 /// Whether the sink `id` is registered and not removed.
-#[cfg(any(test, feature = "test-support"))]
-pub fn events_has_sink(id: EventSinkId) -> bool {
+#[cfg(test)]
+pub(crate) fn events_has_sink(id: EventSinkId) -> bool {
     EVENTS.with_borrow(|events| {
         events
             .sinks

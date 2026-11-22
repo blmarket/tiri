@@ -41,6 +41,7 @@ use crate::session::Session;
 use crate::shared::client::ClientRef;
 use crate::shared::control::control_state;
 use crate::shared::environment::environ;
+use crate::shared::process::tmuxproc;
 use crate::shared::layout::Direction;
 use crate::shared::session::{SessionRef, SessionWeak};
 use crate::shared::terminal::termios;
@@ -56,7 +57,7 @@ use std::time::{Duration, SystemTime};
 /// explicit owner-release sites must still release their retained reference.
 pub trait Client {
     /// Create and register a protocol client, preserving the registry's owner.
-    fn create(fd: OwnedFd) -> Self
+    fn create(process: &refbox::Weak<tmuxproc>, fd: OwnedFd) -> Self
     where
         Self: Sized;
     fn attached_count() -> u32
@@ -230,6 +231,7 @@ pub trait Client {
         pane: u32,
         read: impl FnOnce(Option<&mut window_pane_offset>, bool) -> R,
     ) -> R;
+    fn return_value(&self) -> i32;
     fn set_return_value(&self, value: i32);
     fn request_exit(&self, value: i32);
     fn exit_with_message(&self, message: CString, return_value: Option<i32>);
@@ -292,8 +294,8 @@ pub trait Client {
 }
 
 impl Client for ClientRef {
-    fn create(fd: OwnedFd) -> Self {
-        server_client_create(fd)
+    fn create(process: &refbox::Weak<tmuxproc>, fd: OwnedFd) -> Self {
+        server_client_create(process, fd)
     }
 
     fn attached_count() -> u32 {
@@ -1000,6 +1002,10 @@ impl Client for ClientRef {
             &mut off,
         );
         read(offset, off != 0)
+    }
+
+    fn return_value(&self) -> i32 {
+        self.borrow().retval
     }
 
     fn set_return_value(&self, value: i32) {

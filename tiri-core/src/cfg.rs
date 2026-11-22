@@ -215,8 +215,8 @@ pub fn cfg_show_causes(s_owner: Option<&SessionRef>) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod cfg_wait_tests {
+#[cfg(test)]
+mod cfg_wait_tests {
     use super::{
         cfg_client_wait, cfg_done, cfg_finished, enqueue, ClientRef, CFG_FINISHED, CFG_WAITER,
     };
@@ -271,7 +271,8 @@ pub mod cfg_wait_tests {
         head
     }
 
-    pub fn cfg_done_resumes_the_waiting_startup_client() {
+    #[test]
+    fn cfg_done_resumes_the_waiting_startup_client() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();
@@ -290,7 +291,8 @@ pub mod cfg_wait_tests {
         assert!(ran.get());
     }
 
-    pub fn the_startup_client_does_not_wait_for_a_finished_config() {
+    #[test]
+    fn the_startup_client_does_not_wait_for_a_finished_config() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         CFG_FINISHED.set(true);
@@ -302,7 +304,8 @@ pub mod cfg_wait_tests {
         assert!(CFG_WAITER.with_borrow(Option::is_none));
     }
 
-    pub fn a_freed_startup_client_is_not_retained_and_cfg_done_skips_it() {
+    #[test]
+    fn a_freed_startup_client_is_not_retained_and_cfg_done_skips_it() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();

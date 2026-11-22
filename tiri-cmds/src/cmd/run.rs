@@ -393,6 +393,7 @@ pub(crate) mod test_harness {
 mod lifecycle_tests {
     use super::test_harness::spawn_invocation;
     use crate::cmd::invocation::ExecOutcome;
+    use crate::test_runtime::TestRuntime;
     use std::cell::{Cell, RefCell};
     use std::rc::{Rc, Weak};
     use tiri_core::reactor::running_server_command;
@@ -419,7 +420,7 @@ mod lifecycle_tests {
 
     #[test]
     fn running_global_invocation_is_visible() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let ran = Rc::new(Cell::new(false));
         let observed = ran.clone();
         let item = spawn_invocation(None, move |_, _, _, _, _, _, _| {
@@ -437,7 +438,7 @@ mod lifecycle_tests {
 
     #[test]
     fn enqueue_during_exec_preserves_fifo_order() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace = Rc::new(RefCell::new(Vec::new()));
         let inner_trace = trace.clone();
         let head = spawn_invocation(None, move |_, _, _, _, _, _, _| {
@@ -461,6 +462,7 @@ mod suspend_tests {
     use super::lifecycle_tests::{SetOnDrop, append_recording};
     use super::test_harness::spawn_invocation;
     use crate::cmd::invocation::ExecOutcome;
+    use crate::test_runtime::TestRuntime;
     use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::{Rc, Weak};
@@ -488,7 +490,7 @@ mod suspend_tests {
 
     #[test]
     fn send_schedules_the_body_and_following_commands() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let (tx, rx) = channel::<()>();
         let body = trace.clone();
@@ -512,7 +514,7 @@ mod suspend_tests {
 
     #[test]
     fn send_during_exec_completes_in_the_same_pass() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let body = trace.clone();
         let head = spawn_invocation(
@@ -542,7 +544,7 @@ mod suspend_tests {
 
     #[test]
     fn suspended_hook_context_is_visible_between_wake_and_poll() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let (tx, rx) = channel::<()>();
         let ran = Rc::new(Cell::new(false));
         let body = ran.clone();
@@ -578,7 +580,7 @@ mod suspend_tests {
 
     #[test]
     fn enqueue_from_a_suspended_body_waits_for_its_completion() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let body = trace.clone();
         let (tx, rx) = channel::<()>();
@@ -600,7 +602,7 @@ mod suspend_tests {
 
     #[test]
     fn runtime_shutdown_cancels_suspended_server_work() {
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace: Trace = Default::default();
         let (tx, rx) = channel::<()>();
         let body = trace.clone();
@@ -627,13 +629,12 @@ mod client_queue_tests {
     use super::run_with_exec;
     use super::test_harness::{dummy_cmd, spawn_invocation};
     use crate::cmd::invocation::ExecOutcome;
+    use crate::test_runtime::TestRuntime;
     use std::cell::RefCell;
     use std::rc::{Rc, Weak};
     use tiri_core::reactor::enqueue;
     use tiri_core::server_client::Client as _;
-    use tiri_core::server_client::queue_test_clients as clients;
-    use tiri_core::server_client::queue_test_clients::{attach, return_value};
-    use tiri_core::session::session_new_for_test;
+    use tiri_core::session::Session as _;
     use tiri_core::shared::client::{ClientRef, ClientWeak};
 
     struct TestWaiter {
@@ -694,8 +695,7 @@ mod client_queue_tests {
 
     #[test]
     fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
+        let mut runtime = TestRuntime::new().unwrap();
         let trace: Rc<RefCell<Vec<&'static str>>> = Default::default();
         let (tx, rx) = tiri_core::tiri_rt::oneshot::channel::<()>();
         let body = trace.clone();
@@ -722,7 +722,7 @@ mod client_queue_tests {
             })
         });
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        let owner = clients::with_queue();
+        let owner = runtime.client();
         let exec = trace.clone();
         let sender = spawn_invocation(Some(&owner), move |_, _, _, _, _, _, _| {
             Box::pin(async move {
@@ -742,9 +742,8 @@ mod client_queue_tests {
 
     #[test]
     fn a_clientless_item_records_no_client_while_exec_sees_the_lent_one() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let lent = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let lent = runtime.client();
         let slot: Slot = Default::default();
         let (stored, substitute) = (slot.clone(), lent.clone());
         let head = spawn_invocation(
@@ -776,16 +775,15 @@ mod client_queue_tests {
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_none());
         waiter.finish(5);
-        assert_eq!(return_value(&lent), 0);
+        assert_eq!(lent.return_value(), 0);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
     }
 
     #[test]
     fn a_client_queue_item_records_its_client() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let slot: Slot = Default::default();
         let head = waiting(Some(&owner), &slot);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
@@ -798,9 +796,8 @@ mod client_queue_tests {
 
     #[test]
     fn a_deferred_item_from_a_lent_item_records_the_lent_client() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let lent = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let lent = runtime.client();
         let slot: Slot = Default::default();
         let (inserted, substitute) = (slot.clone(), lent.clone());
         let head = spawn_invocation(None, move |_, _, execution_client, _, _, _, _| {
@@ -842,17 +839,16 @@ mod client_queue_tests {
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_some_and(|c| Rc::ptr_eq(&c, &lent)));
         waiter.finish(3);
-        assert_eq!(return_value(&lent), 0);
+        assert_eq!(lent.return_value(), 0);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert_eq!(return_value(&lent), 3);
+        assert_eq!(lent.return_value(), 3);
         assert!(head.upgrade().is_none());
     }
 
     #[test]
     fn dropping_a_lent_client_keeps_the_deferred_future_alive() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let lent = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let lent = runtime.client();
         let slot: Slot = Default::default();
         let inserted = slot.clone();
         let substitute = Rc::downgrade(&lent);
@@ -890,7 +886,7 @@ mod client_queue_tests {
         let waiter = slot.take().unwrap();
         assert!(waiter.client().is_some());
         let client = Rc::downgrade(&lent);
-        drop(lent);
+        runtime.disconnect(lent);
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_some());
         assert!(!waiter.is_cancelled());
@@ -901,40 +897,52 @@ mod client_queue_tests {
 
     #[test]
     fn finish_reports_the_status_only_to_a_client_sessionless_at_finish() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
-        let session = session_new_for_test();
-        attach(&owner, Some(&session));
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
+        use tiri_core::options::{OptionsScope, options_create};
+        use tiri_core::shared::session::SessionRef;
+
+        let session = SessionRef::create(
+            None,
+            Some(c"queue-test"),
+            c"/",
+            tiri_core::environ::environ_create(),
+            Some(options_create(Some(OptionsScope::GlobalSession))),
+            None,
+        );
+        let window = tiri_core::window::window_create(80, 24, 0, 0);
+        session.attach_window(&window, 0).unwrap();
+        assert_eq!(session.select_index(0), 0);
+        owner.set_session(Some(&session));
         let (first, second): (Slot, Slot) = Default::default();
         let first_item = waiting(Some(&owner), &first);
         let second_item = waiting(Some(&owner), &second);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        attach(&owner, None);
+        owner.set_session(None);
         first.take().unwrap().finish(7);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert_eq!(return_value(&owner), 7);
+        assert_eq!(owner.return_value(), 7);
         assert!(first_item.upgrade().is_none());
-        attach(&owner, Some(&session));
+        owner.set_session(Some(&session));
         second.take().unwrap().finish(9);
-        assert_eq!(return_value(&owner), 7);
+        assert_eq!(owner.return_value(), 7);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(second_item.upgrade().is_none());
-        attach(&owner, None);
+        owner.set_session(None);
+        session.destroy(false, c"queue-test");
     }
 
     #[test]
     fn a_waiter_is_cancelled_once_its_item_drops() {
-        tiri_core::actions::install(&crate::ENGINE);
-        let mut runtime = tiri_core::reactor::TestRuntime::new().unwrap();
-        let owner = clients::with_queue();
+        let mut runtime = TestRuntime::new().unwrap();
+        let owner = runtime.client();
         let slot: Slot = Default::default();
         let head = waiting(Some(&owner), &slot);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         let waiter = slot.take().unwrap();
         assert!(!waiter.is_cancelled());
         let client = Rc::downgrade(&owner);
-        drop(owner);
+        runtime.disconnect(owner);
         assert!(
             client.upgrade().is_none(),
             "a waiter does not retain its client"

@@ -11,9 +11,6 @@ name = "tiri_core"
 path = "src/lib.rs"
 crate-type = ["rlib"]
 
-[features]
-test-support = []
-
 [dependencies]
 tiri-vt = { path = "../tiri-vt" }
 futures-core = "0.3"
