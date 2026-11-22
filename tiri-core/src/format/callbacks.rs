@@ -1474,13 +1474,7 @@ fn format_cb_uid(_ft: &mut format_tree) -> Option<CString> {
     )
 }
 fn format_cb_user(_ft: &mut format_tree) -> Option<CString> {
-    static CACHED: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
-    if let Some(name) = CACHED.get() {
-        return Some(name.clone());
-    }
-    let name = tiri_sys::user_name(tiri_sys::user_id())?;
-    let _ = CACHED.set(name);
-    CACHED.get().cloned()
+    tiri_sys::user_name(tiri_sys::user_id())
 }
 pub enum FormatValue {
     String(CString),
