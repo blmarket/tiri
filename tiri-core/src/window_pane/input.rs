@@ -216,6 +216,12 @@ fn input_restore_state(ictx: &mut input_ctx, sctx: &mut screen_write_ctx) {
     screen_write_cursormove(sctx, ictx.old_cx as c_int, ictx.old_cy as c_int, 0);
 }
 
+fn configured_buffer_size() -> usize {
+    OptionsScope::GlobalServer
+        .with_entry(c"input-buffer-size", |entry| entry.value.number() as usize)
+        .unwrap_or(tiri_vt::INPUT_BUF_DEFAULT_SIZE as usize)
+}
+
 pub fn input_init(
     wp: Option<&std::rc::Rc<std::cell::RefCell<window_pane>>>,
     bev: crate::reactor::StreamHandle,
@@ -229,6 +235,7 @@ pub fn input_init(
     ictx.event = bev;
     ictx.palette = palette;
     ictx.c = c.map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade);
+    ictx.vt.set_buffer_size(configured_buffer_size());
     input_reset(&mut ictx, 0);
     drop(ictx);
     owner
@@ -1829,12 +1836,18 @@ pub fn input_reply_clipboard(
 
 pub fn input_set_buffer_size(buffer_size: size_t) {
     log_debug(format_args!(
-        "{}: {} -> {}",
+        "{}: {}",
         "input_set_buffer_size",
-        tiri_vt::buffer_size() as ::core::ffi::c_ulong,
         buffer_size as ::core::ffi::c_ulong
     ));
-    tiri_vt::set_buffer_size(buffer_size);
+    for pane in crate::window_pane::window_pane_tree::snapshot() {
+        let pane = pane.borrow();
+        if let Some(ictx) = pane.ictx.as_ref() {
+            if let Ok(mut ictx) = ictx.try_borrow_mut() {
+                ictx.vt.set_buffer_size(buffer_size);
+            }
+        }
+    }
 }
 
 fn input_request_timer_callback(ictx: &mut input_ctx) {

@@ -1,6 +1,5 @@
 use crate::base64;
 use crate::osc7501::{OSC_7501_QUERY_REPLY_PREFIX, Osc7501Update, ProgramStatus, parse_osc_7501};
-use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char};
 
 pub type InputEndType = u32;
@@ -13,18 +12,6 @@ const INPUT_DISCARD: i32 = 0x1;
 const INPUT_LAST: i32 = 0x2;
 
 const SINCE_GROUND_KEEP: usize = 4096;
-
-thread_local! {
-    static INPUT_BUFFER_SIZE: Cell<usize> = const { Cell::new(INPUT_BUF_DEFAULT_SIZE as usize) };
-}
-
-pub fn buffer_size() -> usize {
-    INPUT_BUFFER_SIZE.get()
-}
-
-pub fn set_buffer_size(buffer_size: usize) {
-    INPUT_BUFFER_SIZE.set(buffer_size);
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SgrColor {
@@ -325,6 +312,7 @@ pub struct Parser {
     param_len: usize,
     input_buf: Vec<u8>,
     input_len: usize,
+    buffer_size: usize,
     pub input_end: InputEndType,
     param_list: [InputParam; 24],
     param_list_len: u32,
@@ -349,6 +337,7 @@ impl Parser {
             param_len: 0,
             input_buf: vec![0; INPUT_BUF_START],
             input_len: 0,
+            buffer_size: INPUT_BUF_DEFAULT_SIZE as usize,
             input_end: INPUT_END_ST,
             param_list: std::array::from_fn(|_| InputParam::Missing),
             param_list_len: 0,
@@ -365,6 +354,14 @@ impl Parser {
 
     pub fn pending(&self) -> &[u8] {
         &self.since_ground
+    }
+
+    pub fn buffer_size(&self) -> usize {
+        self.buffer_size
+    }
+
+    pub fn set_buffer_size(&mut self, buffer_size: usize) {
+        self.buffer_size = buffer_size;
     }
 
     pub fn reset(&mut self) {
@@ -664,7 +661,7 @@ fn input_input(parser: &mut Parser, _host: &mut dyn VtHost) -> i32 {
     let mut available = parser.input_buf.len();
     while parser.input_len.wrapping_add(1) >= available {
         available = available.wrapping_mul(2);
-        if available > INPUT_BUFFER_SIZE.get() {
+        if available > parser.buffer_size {
             parser.flags |= INPUT_DISCARD;
             return 0;
         }
