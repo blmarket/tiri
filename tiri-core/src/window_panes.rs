@@ -106,16 +106,6 @@ static window_panes_mode: window_mode = {
         display_screen: Some(window_panes_get_screen),
     }
 };
-struct PanesEnterState {
-    source: Target,
-    target: Target,
-    error: Option<std::ffi::CString>,
-}
-
-thread_local! {
-    static PANES_ENTER: std::cell::RefCell<Option<PanesEnterState>> = const { std::cell::RefCell::new(None) };
-}
-
 pub fn window_panes_enter(
     pane: &Rc<RefCell<window_pane>>,
     source: &Target,
@@ -123,23 +113,31 @@ pub fn window_panes_enter(
     args: &args,
     prepare: impl FnOnce() -> PanesAction,
 ) -> Result<(), std::ffi::CString> {
-    PANES_ENTER.with_borrow_mut(|slot| {
-        *slot = Some(PanesEnterState {
-            source: source.clone(),
-            target: target.clone(),
-            error: None,
-        });
-    });
-    let entered = pane.set_mode(None, &window_panes_mode, Some(target), Some(args));
-    let state = PANES_ENTER
-        .with_borrow_mut(|slot| slot.take())
-        .expect("panes enter state");
-    if let Some(error) = state.error {
-        return Err(error);
+    if args_has(args, 'd' as i32 as u_char) != 0 {
+        if let Err(error) = args_strtonum_result(
+            args,
+            'd' as i32 as u_char,
+            0 as ::core::ffi::c_longlong,
+            UINT_MAX as ::core::ffi::c_longlong,
+        ) {
+            return Err(format_message_with(|out| {
+                out.write_all(b"delay ")?;
+                write_cstr(out, error.message())
+            }));
+        }
     }
+    let source_target = if args_has(args, 's' as i32 as u_char) != 0 {
+        source
+    } else {
+        target
+    };
+    let entered = pane.set_mode(None, &window_panes_mode, Some(source_target), Some(args));
     if entered == 0 {
         let wme = pane.mode_entry();
-        window_panes_data(&wme).borrow_mut().action = Some(prepare());
+        let data_cell = window_panes_data(&wme);
+        let mut data = data_cell.borrow_mut();
+        data.source.session = std::rc::Rc::downgrade(&target.session_handle().expect("live session"));
+        data.action = Some(prepare());
     }
     Ok(())
 }
@@ -795,7 +793,7 @@ fn window_panes_timer_callback(wme: refbox::Weak<window_mode_entry>) {
 }
 fn window_panes_init(
     mut wme: refbox::Weak<window_mode_entry>,
-    _fs: Option<&Target>,
+    fs: Option<&Target>,
     args: Option<&args>,
 ) -> bool {
     let mode_pane_owner = wme
@@ -805,51 +803,28 @@ fn window_panes_init(
         .upgrade()
         .expect("mode belongs to a live pane");
     let original_window = mode_pane_owner.window_observer();
-    let mut s: Option<SessionRef> = None;
     let (sx, sy) = mode_pane_owner.screen_size(false);
-    let mut delay: u_int = 0;
-    let Some((source, target)) = PANES_ENTER.with_borrow(|slot| {
-        slot.as_ref()
-            .map(|state| (state.source.clone(), state.target.clone()))
-    }) else {
-        return false;
-    };
-    s = target.session_handle();
+    let source_target = fs.expect("mode target");
+    let s = source_target.session_handle();
     let args = args.expect("mode arguments");
-    if args_has(args, 'd' as i32 as u_char) == 0 {
-        delay = options_get_number(
+    let delay = if args_has(args, 'd' as i32 as u_char) == 0 {
+        options_get_number(
             &original_window
                 .upgrade()
                 .expect("live display-panes window")
                 .borrow_options_mut(),
             c"display-panes-time",
-        ) as u_int;
+        ) as u_int
     } else {
-        delay = match args_strtonum_result(
+        match args_strtonum_result(
             args,
             'd' as i32 as u_char,
             0 as ::core::ffi::c_longlong,
             UINT_MAX as ::core::ffi::c_longlong,
         ) {
             Ok(value) => value as u_int,
-            Err(error) => {
-                let msg = format_message_with(|out| {
-                    out.write_all(b"delay ")?;
-                    write_cstr(out, error.message())
-                });
-                PANES_ENTER.with_borrow_mut(|slot| {
-                    if let Some(state) = slot.as_mut() {
-                        state.error = Some(msg);
-                    }
-                });
-                return false;
-            }
-        };
-    }
-    let source_target = if args_has(args, 's' as i32 as u_char) != 0 {
-        &source
-    } else {
-        &target
+            Err(_) => return false,
+        }
     };
     let owner = Box::new(std::cell::RefCell::new(window_panes_modedata {
         source: window_panes_source {
