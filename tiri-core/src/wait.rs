@@ -10,7 +10,7 @@ use crate::server_client::Client as _;
 use crate::shared::client::{ClientRef, ClientWeak};
 use crate::shared::events::{EventSinkId, event_payload, events_callback};
 use crate::shared::format::{CommandFormat, FORMAT_NOJOBS, FORMAT_NONE};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::future::Future;
@@ -66,9 +66,27 @@ struct wait_event_item {
     verbose: ::core::ffi::c_int,
 }
 
+struct WaitEventItems {
+    next_id: u64,
+    items: Vec<wait_event_item>,
+}
+
+impl WaitEventItems {
+    const fn new() -> Self {
+        Self {
+            next_id: 0,
+            items: Vec::new(),
+        }
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id
+    }
+}
+
 thread_local! {
-    static NEXT_WAIT_EVENT_ID: Cell<u64> = const { Cell::new(0) };
-    static WAIT_EVENT_ITEMS: RefCell<Vec<wait_event_item>> = const { RefCell::new(Vec::new()) };
+    static WAIT_EVENT_ITEMS: RefCell<WaitEventItems> = const { RefCell::new(WaitEventItems::new()) };
     static WAIT_CHANNELS: RefCell<wait_channels> = const {
         RefCell::new(wait_channels {
             entries: BTreeMap::new(),
@@ -156,7 +174,8 @@ fn wait_event_print(client: Option<&ClientRef>, ep: &event_payload) {
 }
 
 fn wait_event_cb(_name: &CStr, payload: &mut event_payload, id: u64) {
-    let found = WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
+    let found = WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        let items = &mut state.items;
         let index = wait_event_items_position(items, id)?;
         let wei = &items[index];
         if wei.waiter.is_cancelled() {
@@ -176,7 +195,7 @@ fn wait_event_cb(_name: &CStr, payload: &mut event_payload, id: u64) {
     let ep = &*payload;
     if verbose != 0 {
         wait_event_print(queue_client.as_ref(), ep);
-        if WAIT_EVENT_ITEMS.with_borrow(|items| wait_event_items_position(items, id).is_none()) {
+        if WAIT_EVENT_ITEMS.with_borrow(|state| wait_event_items_position(&state.items, id).is_none()) {
             return;
         }
     }
@@ -197,8 +216,8 @@ fn wait_event_cb(_name: &CStr, payload: &mut event_payload, id: u64) {
         }
     }
     drop(queue_client);
-    let woken = WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
-        wait_event_items_position(items, id).map(|index| items.remove(index))
+    let woken = WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        wait_event_items_position(&state.items, id).map(|index| state.items.remove(index))
     });
     if let Some(wei) = woken {
         wei.resume();
@@ -233,18 +252,14 @@ pub fn wait_event_wait(
     if client.is_none() {
         return Err(c"not able to wait");
     }
-    let id = NEXT_WAIT_EVENT_ID.with(|cell| {
-        let next = cell.get().wrapping_add(1);
-        cell.set(next);
-        next
-    });
+    let id = WAIT_EVENT_ITEMS.with_borrow_mut(WaitEventItems::next_id);
     let sink = wait_event_sink(events_add_sink(
         name,
         events_callback(move |name, payload| wait_event_cb(name, payload, id)),
     ));
     let (waiter, wait) = Waiter::pair(owning_client);
-    WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
-        items.push(wait_event_item {
+    WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        state.items.push(wait_event_item {
             id,
             waiter,
             sink,
@@ -258,7 +273,8 @@ pub fn wait_event_wait(
 }
 
 pub fn wait_event_list(name: &CStr) -> Vec<CString> {
-    WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
+    WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        let items = &mut state.items;
         wait_event_prune_expired(items);
         items
             .iter()
@@ -269,7 +285,8 @@ pub fn wait_event_list(name: &CStr) -> Vec<CString> {
 }
 
 pub fn wait_event_wake(name: &CStr, client_name: &CStr) -> Result<(), CString> {
-    let woken = WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
+    let woken = WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        let items = &mut state.items;
         wait_event_prune_expired(items);
         let index = items.iter().position(|wei| {
             wei.name.as_c_str() == name
@@ -425,11 +442,11 @@ pub fn wait_for_client_lost(c: &ClientRef) {
             .client()
             .is_some_and(|owner| std::rc::Rc::ptr_eq(&owner, c))
     };
-    let events = WAIT_EVENT_ITEMS.with_borrow_mut(|items| {
-        let (resumed, kept) = std::mem::take(items)
+    let events = WAIT_EVENT_ITEMS.with_borrow_mut(|state| {
+        let (resumed, kept) = std::mem::take(&mut state.items)
             .into_iter()
             .partition::<Vec<_>, _>(|wei| lost_waiter(&wei.waiter));
-        *items = kept;
+        state.items = kept;
         resumed
     });
     for wei in events {
@@ -455,7 +472,7 @@ pub fn wait_for_client_lost(c: &ClientRef) {
 }
 
 pub fn wait_for_flush() {
-    for wei in WAIT_EVENT_ITEMS.with_borrow_mut(std::mem::take) {
+    for wei in WAIT_EVENT_ITEMS.with_borrow_mut(|state| std::mem::take(&mut state.items)) {
         wei.resume();
     }
     let waiters = WAIT_CHANNELS.with_borrow_mut(|channels| {

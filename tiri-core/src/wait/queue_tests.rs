@@ -15,11 +15,11 @@ fn with_channel_mut<R>(name: &CStr, f: impl FnOnce(&mut wait_channel) -> R) -> R
 }
 
 fn event_sinks() -> Vec<EventSinkId> {
-    WAIT_EVENT_ITEMS.with_borrow(|items| items.iter().map(|wei| wei.sink.0).collect())
+    WAIT_EVENT_ITEMS.with_borrow(|state| state.items.iter().map(|wei| wei.sink.0).collect())
 }
 
 fn event_waiter_cancelled(index: usize) -> bool {
-    WAIT_EVENT_ITEMS.with_borrow(|items| items[index].waiter.is_cancelled())
+    WAIT_EVENT_ITEMS.with_borrow(|state| state.items[index].waiter.is_cancelled())
 }
 
 struct OnWake(std::cell::Cell<Option<Box<dyn FnOnce()>>>);

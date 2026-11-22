@@ -63,18 +63,22 @@ impl events {
 
     /// Removes the sink now, or marks it dead while a dispatch is running.
     fn remove_sink(id: EventSinkId) -> Option<events_sink> {
-        EVENTS.with_borrow_mut(|events| {
-            let index = events.sinks.iter().position(|sink| sink.id == id)?;
-            if events.sinks[index].dead != 0 {
-                return None;
-            }
-            if events.dispatching != 0 {
-                events.sinks[index].dead = 1;
-                None
-            } else {
-                Some(events.sinks.remove(index))
-            }
-        })
+        EVENTS
+            .try_with(|events| {
+                let mut events = events.borrow_mut();
+                let index = events.sinks.iter().position(|sink| sink.id == id)?;
+                if events.sinks[index].dead != 0 {
+                    return None;
+                }
+                if events.dispatching != 0 {
+                    events.sinks[index].dead = 1;
+                    None
+                } else {
+                    Some(events.sinks.remove(index))
+                }
+            })
+            .ok()
+            .flatten()
     }
 
     /// Enters a dispatch and returns the generation it may deliver to.
