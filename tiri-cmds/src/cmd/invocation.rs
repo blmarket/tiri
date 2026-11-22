@@ -233,7 +233,6 @@ pub(super) fn hook_context(
 ) -> HookCommandContext {
     HookCommandContext {
         flags: ctx.flags,
-        source_file_depth: ctx.source_file_depth,
         event: event(ctx),
         format: format(command, ctx, client),
         source: command.file.clone().map(|file| (file, command.line)),

@@ -34,7 +34,6 @@ pub const CMD_FIND_EXACT_WINDOW: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int
 pub const CMD_TARGET_SESSION_USAGE: &std::ffi::CStr = c"[-t target-session]";
 pub const CMD_PARSE_MAX_ENVIRON_LEN: ::core::ffi::c_int = 16384 as ::core::ffi::c_int;
 pub const CMD_BUFFER_USAGE: &std::ffi::CStr = c"[-b buffer-name]";
-pub const CMD_SOURCE_FILE_DEPTH_LIMIT: u32 = 50;
 
 #[cfg(test)]
 mod tests {

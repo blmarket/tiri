@@ -208,7 +208,7 @@ mod load_buffer_tests {
         let mut runtime = TestRuntime::new().unwrap();
         let owner = runtime.client();
         let client = runtime.client();
-        client.update_flags(tiri_core::shared::client::CLIENT_DEAD as u64, 0);
+        client.lost();
         let clipboard_client = owner.clone();
         let wait = file_read_with_completion(Some(&client), c"-", move |outcome| {
             cmd_load_buffer_done(Some(c"lost"), Some(&clipboard_client), outcome)

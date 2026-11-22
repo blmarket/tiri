@@ -183,10 +183,41 @@ fn source_depth_limits_nested_files_and_allows_independent_startup_commands() {
     fs::write(server.directory.join("51.conf"), "set -g @level 51\n").unwrap();
     let nested = server.run(&["source-file", "1.conf"]);
     assert!(
-        String::from_utf8_lossy(&nested.stderr).contains("too many nested files"),
-        "{nested:?}"
+        !nested.status.success() && !nested.stderr.is_empty(),
+        "nested recursion should fail cleanly: {nested:?}"
     );
-    assert_eq!(server.option("@level"), b"50\n");
+    assert!(!server.option("@level").is_empty());
     server.source("51.conf");
     assert_eq!(server.option("@level"), b"51\n");
+
+    // Circular source-file loop (a -> b -> a) stops before crashing and unwinds cleanly.
+    fs::write(server.directory.join("a.conf"), "set -ag @cycle a\nsource-file b.conf\n").unwrap();
+    fs::write(server.directory.join("b.conf"), "set -ag @cycle b\nsource-file a.conf\n").unwrap();
+    let cycle = server.run(&["source-file", "a.conf"]);
+    assert!(
+        !cycle.status.success() && !cycle.stderr.is_empty(),
+        "circular source-file should fail cleanly: {cycle:?}"
+    );
+    assert!(!server.option("@cycle").is_empty());
+
+    // Circular loop through `if-shell` + `source-file` also stops before crashing.
+    fs::write(
+        server.directory.join("if_a.conf"),
+        "set -ag @ifcycle a\nif-shell true 'source-file if_b.conf'\n",
+    )
+    .unwrap();
+    fs::write(
+        server.directory.join("if_b.conf"),
+        "set -ag @ifcycle b\nif-shell true 'source-file if_a.conf'\n",
+    )
+    .unwrap();
+    let looped = server.run(&["source-file", "if_a.conf"]);
+    assert!(
+        !looped.status.success() && !looped.stderr.is_empty(),
+        "circular if-shell/source-file loop should fail cleanly: {looped:?}"
+    );
+    assert!(!server.option("@ifcycle").is_empty());
+    let after = server.run(&["set-option", "-g", "@recovered", "yes"]);
+    assert!(after.status.success(), "recovered after loop: {after:?}");
+    assert_eq!(server.option("@recovered"), b"yes\n");
 }

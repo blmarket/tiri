@@ -572,6 +572,7 @@ mod run_shell_tests {
             runtime.disconnect(owner);
             assert!(head.upgrade().is_none());
             assert_eq!(Rc::strong_count(&other), 2, "the data is released");
+            runtime.disconnect(other);
             let start = Instant::now();
             runtime.poll(Some(Duration::from_secs(2))).unwrap();
             assert!(start.elapsed() < Duration::from_secs(1));

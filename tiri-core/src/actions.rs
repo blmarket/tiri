@@ -31,7 +31,6 @@ pub const PARSE_VERBOSE: i32 = 0x8;
 pub const PARSE_ONEGROUP: i32 = 0x10;
 
 pub struct Context {
-    pub source_file_depth: u32,
     pub client: ClientWeak,
     pub current: Target,
     pub event: Option<key_event>,
@@ -53,7 +52,6 @@ impl Context {
             selected = Target::clear_state(0);
         }
         Self {
-            source_file_depth: 0,
             client,
             current: selected,
             event: event.map(key_event::metadata_snapshot),
@@ -69,7 +67,6 @@ impl Context {
             self.event.as_ref(),
             self.flags,
         );
-        next.source_file_depth = self.source_file_depth;
         if let Some(formats) = self.formats.as_deref() {
             next.add_formats(formats);
         }

@@ -42,17 +42,67 @@ pub(crate) fn spawn(owner: Option<&ClientRef>, list: Rc<cmd_list>, context: Cont
     });
 }
 
-pub(crate) async fn run_list(list: &cmd_list, context: &mut Context) -> CmdResult {
-    let mut last: CmdResult = Ok(());
-    for group in &list.groups {
-        for cmd_ref in group {
-            last = run_one(cmd_ref, context).await;
-            if last.is_err() {
-                break;
+const MAX_RUN_DEPTH: u32 = 50;
+
+thread_local! {
+    static RUN_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct DepthGuard;
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        RUN_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
+fn enter_run_depth() -> Option<DepthGuard> {
+    RUN_DEPTH.with(|depth| {
+        let current = depth.get();
+        if current > MAX_RUN_DEPTH {
+            return None;
+        }
+        depth.set(current + 1);
+        Some(DepthGuard)
+    })
+}
+
+pub(crate) fn run_list<'a>(
+    list: &'a cmd_list,
+    context: &'a mut Context,
+) -> impl Future<Output = CmdResult> + 'a {
+    let client = context.client.clone();
+    let source = list
+        .groups
+        .first()
+        .and_then(|group| group.first())
+        .and_then(|cmd_ref| cmd_ref.file.clone().map(|file| (file, cmd_ref.line)));
+    let mut inner = Box::pin(async move {
+        let mut last: CmdResult = Ok(());
+        for group in &list.groups {
+            for cmd_ref in group {
+                last = run_one(cmd_ref, context).await;
+                if last.is_err() {
+                    break;
+                }
             }
         }
-    }
-    last
+        last
+    });
+    std::future::poll_fn(move |cx| {
+        let Some(_guard) = enter_run_depth() else {
+            let client = client.upgrade();
+            let source = source
+                .as_ref()
+                .filter(|_| client.is_none())
+                .map(|(file, line)| (file.as_c_str(), *line));
+            ClientRef::report_error(client.as_ref(), source, |out| {
+                out.write_all(b"too many nested commands")
+            });
+            return std::task::Poll::Ready(Err(CmdFailed));
+        };
+        inner.as_mut().poll(cx)
+    })
 }
 
 fn command_client_name(c: Option<&ClientRef>) -> CString {

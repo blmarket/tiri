@@ -37,7 +37,6 @@ use std::ffi::{CStr, CString};
 use std::rc::Rc;
 
 pub struct HookCommandContext {
-    pub source_file_depth: u32,
     pub flags: i32,
     pub event: key_event,
     pub format: CommandFormat,
@@ -48,7 +47,6 @@ impl Clone for HookCommandContext {
     fn clone(&self) -> Self {
         Self {
             flags: self.flags,
-            source_file_depth: self.source_file_depth,
             event: self.event.metadata_snapshot(),
             format: self.format.clone(),
             source: self.source.clone(),
@@ -292,7 +290,6 @@ fn hooks_collect(
     }
     if let Some(ctx) = ctx {
         for (_, context) in &mut tasks {
-            context.source_file_depth = ctx.source_file_depth;
             context.flags |= ctx.flags & crate::actions::GLOBAL_HOOK_CONTEXT;
         }
     }

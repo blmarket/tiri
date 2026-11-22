@@ -3,7 +3,7 @@ use crate::cmd::parse::cmd_parse_from_buffer;
 use crate::cmd::{cmd_get_args, cmd_get_parse_flags};
 use crate::shared::command::{
     CMD_FIND_CANFAIL, CMD_FIND_PANE, CMD_PARSE_PARSEONLY, CMD_PARSE_QUIET, CMD_PARSE_VERBOSE,
-    CMD_SOURCE_FILE_DEPTH_LIMIT, cmd, cmd_entry, cmd_entry_flag, cmd_list, cmd_parse_input,
+    cmd, cmd_entry, cmd_entry_flag, cmd_list, cmd_parse_input,
 };
 use std::ffi::{CStr, CString};
 use std::rc::Rc;
@@ -145,7 +145,6 @@ async fn cmd_source_file_chain(
         Box::pin(async move {
             for (commands, current_file) in loaded {
                 let mut sub = ctx.subcontext(Some(&current));
-                sub.source_file_depth += 1;
                 sub.add_format(c"current_file", &current_file);
                 let _ = crate::cmd::run::run_list(&commands, &mut sub).await;
             }
@@ -188,12 +187,6 @@ async fn cmd_source_file_exec(
     let args = cmd_get_args(self_0);
     let c = execution_client.upgrade();
     let mut failed = false;
-    if cmd_ctx.source_file_depth >= CMD_SOURCE_FILE_DEPTH_LIMIT {
-        invocation::error(self_0, execution_client, |out| {
-            out.write_all(b"too many nested files")
-        });
-        return ExecOutcome::err();
-    }
     let mut files = Vec::new();
     let mut flags = 0;
     if args_has(args, 'q' as i32 as u_char) != 0 {
