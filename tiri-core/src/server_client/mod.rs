@@ -181,17 +181,33 @@ impl client {
 /// Each client retains its weak successor even after active removal.
 pub struct ClientRegistry {
     ordered: Vec<ClientRef>,
+    redraw_timer: Option<Timer>,
 }
 
 thread_local! {
     static CLIENTS: std::cell::RefCell<ClientRegistry> = const {
         std::cell::RefCell::new(ClientRegistry {
             ordered: Vec::new(),
+            redraw_timer: None,
         })
     };
 }
 
 impl ClientRegistry {
+    fn arm_redraw_timer(timeout: Duration) {
+        CLIENTS.with_borrow_mut(|registry| {
+            if registry.redraw_timer.is_none() {
+                log_debug(format_args!("redraw timer started"));
+                registry.redraw_timer = Some(
+                    Timer::new(timeout, || {
+                        drop(CLIENTS.with_borrow_mut(|registry| registry.redraw_timer.take()));
+                        server_client_redraw_timer();
+                    })
+                    .expect("arm timer"),
+                );
+            }
+        });
+    }
     pub fn first() -> Option<ClientRef> {
         CLIENTS.with_borrow(|registry| registry.ordered.first().cloned())
     }
@@ -2687,11 +2703,6 @@ fn server_client_check_redraw(client_owner: &ClientRef) {
         let mut needed: ::core::ffi::c_int = 0;
         let mut mode: ::core::ffi::c_int = client_owner.borrow().tty.mode();
         let timeout = Duration::from_micros(1000);
-        thread_local! {
-            static REDRAW_TIMER: std::cell::RefCell<Option<Timer>> = const {
-                std::cell::RefCell::new(None)
-            };
-        }
         let mut n: size_t = 0;
         if client_owner.borrow().flags & (CLIENT_CONTROL | CLIENT_SUSPENDED) as uint64_t != 0 {
             return;
@@ -2756,16 +2767,7 @@ fn server_client_check_redraw(client_owner: &ClientRef) {
                     log_cstr(client_owner.borrow().name.as_deref().unwrap_or(c"(null)"))
                 ));
             }
-            if REDRAW_TIMER.with_borrow(Option::is_none) {
-                log_debug(format_args!("redraw timer started"));
-                REDRAW_TIMER.set(Some(
-                    Timer::new(timeout, || {
-                        drop(REDRAW_TIMER.take());
-                        server_client_redraw_timer();
-                    })
-                    .expect("arm timer"),
-                ));
-            }
+            ClientRegistry::arm_redraw_timer(timeout);
             for pane_owner in window_owner
                 .pane_snapshot()
                 .iter()
