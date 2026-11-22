@@ -1,5 +1,4 @@
 use crate::cli::find_cwd;
-use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, OsStr};
 use std::io::{self, Write as _};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -59,28 +58,89 @@ use tiri_core::tmux::{
 };
 use tiri_core::tty::tty_term_read_list;
 
-thread_local! {
-    static CLIENT_PROC: RefCell<refbox::Weak<tmuxproc>> = const { RefCell::new(refbox::Weak::new()) };
-    static CLIENT_PEER: RefCell<refbox::Weak<tmuxpeer>> = const { RefCell::new(refbox::Weak::new()) };
-    static CLIENT_FLAGS: Cell<uint64_t> = const { Cell::new(0) };
-    static CLIENT_SUSPENDED: Cell<::core::ffi::c_int> = const { Cell::new(0) };
-    static CLIENT_EXITREASON: Cell<client_exit_reason> = const { Cell::new(CLIENT_EXIT_NONE) };
-    static CLIENT_EXITFLAG: Cell<::core::ffi::c_int> = const { Cell::new(0) };
-    static CLIENT_EXITVAL: Cell<::core::ffi::c_int> = const { Cell::new(0) };
-    static CLIENT_EXITTYPE: Cell<msgtype> = const { Cell::new(0) };
-    static CLIENT_EXITSESSION: RefCell<Option<CString>> = const { RefCell::new(None) };
-    static CLIENT_EXITMESSAGE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
-    static CLIENT_EXEC_PAYLOAD: RefCell<Option<(CString, CString)>> = const { RefCell::new(None) };
-    static CLIENT_SHELL_COMMAND: RefCell<Option<CString>> = const { RefCell::new(None) };
-    static CLIENT_ATTACHED: Cell<::core::ffi::c_int> = const { Cell::new(0) };
+struct ClientState {
+    proc: refbox::Weak<tmuxproc>,
+    peer: refbox::Weak<tmuxpeer>,
+    flags: uint64_t,
+    suspended: bool,
+    exit_reason: client_exit_reason,
+    exit_flag: bool,
+    exit_val: ::core::ffi::c_int,
+    exit_type: msgtype,
+    exit_session: Option<CString>,
+    exit_message: Option<Vec<u8>>,
+    exec_payload: Option<(CString, CString)>,
+    shell_command: Option<CString>,
+    attached: bool,
 }
 
-fn client_proc() -> refbox::Weak<tmuxproc> {
-    CLIENT_PROC.with_borrow(Clone::clone)
-}
+impl ClientState {
+    fn new(proc: refbox::Weak<tmuxproc>, shell_command: Option<CString>, flags: uint64_t) -> Self {
+        Self {
+            proc,
+            peer: refbox::Weak::new(),
+            flags,
+            suspended: false,
+            exit_reason: CLIENT_EXIT_NONE,
+            exit_flag: false,
+            exit_val: 0,
+            exit_type: 0,
+            exit_session: None,
+            exit_message: None,
+            exec_payload: None,
+            shell_command,
+            attached: false,
+        }
+    }
 
-fn client_peer() -> refbox::Weak<tmuxpeer> {
-    CLIENT_PEER.with_borrow(Clone::clone)
+    fn exit_message(&self) -> CString {
+        let detached = |prefix: &[u8], plain: &CStr| match self.exit_session.as_ref() {
+            Some(session) => CString::new([prefix, session.as_bytes(), b")"].concat())
+                .expect("session name contains no NUL"),
+            None => plain.to_owned(),
+        };
+        match self.exit_reason as ::core::ffi::c_uint {
+            1 => detached(b"detached (from session ", c"detached"),
+            2 => detached(
+                b"detached and SIGHUP (from session ",
+                c"detached and SIGHUP",
+            ),
+            3 => c"lost tty".to_owned(),
+            4 => c"terminated".to_owned(),
+            5 => c"server exited unexpectedly".to_owned(),
+            6 => c"exited".to_owned(),
+            7 => c"server exited".to_owned(),
+            8 => self
+                .exit_message
+                .as_ref()
+                .and_then(|message| CStr::from_bytes_until_nul(message).ok())
+                .expect("exit message is NUL-terminated")
+                .to_owned(),
+            _ => c"unknown reason".to_owned(),
+        }
+    }
+
+    fn exit(&self) {
+        if file_write_left() == 0 {
+            proc_exit(&self.proc);
+        }
+    }
+
+    fn dispatch_exit_message(&mut self, data: &[u8]) {
+        let header = ::core::mem::size_of::<::core::ffi::c_int>();
+        if data.len() < header && !data.is_empty() {
+            fatalx(|out| out.write_all(b"bad MSG_EXIT size"));
+        }
+        if let Some(retval) = read_plain::<::core::ffi::c_int>(data) {
+            self.exit_val = retval;
+        }
+        if data.len() > header {
+            let mut message = data[header..].to_vec();
+            *message.last_mut().unwrap() = 0;
+            self.exit_message = Some(message);
+            self.exit_reason = CLIENT_EXIT_MESSAGE_PROVIDED;
+        }
+    }
 }
 
 enum ClientLock {
@@ -170,42 +230,6 @@ fn client_connect(path: &CStr, flags: uint64_t) -> io::Result<OwnedFd> {
     }
 }
 
-fn client_exit_message() -> CString {
-    let detached = |prefix: &[u8], plain: &CStr| {
-        CLIENT_EXITSESSION.with_borrow(|session| match session {
-            Some(session) => CString::new([prefix, session.as_bytes(), b")"].concat())
-                .expect("session name contains no NUL"),
-            None => plain.to_owned(),
-        })
-    };
-    match CLIENT_EXITREASON.get() as ::core::ffi::c_uint {
-        1 => detached(b"detached (from session ", c"detached"),
-        2 => detached(
-            b"detached and SIGHUP (from session ",
-            c"detached and SIGHUP",
-        ),
-        3 => c"lost tty".to_owned(),
-        4 => c"terminated".to_owned(),
-        5 => c"server exited unexpectedly".to_owned(),
-        6 => c"exited".to_owned(),
-        7 => c"server exited".to_owned(),
-        8 => CLIENT_EXITMESSAGE.with_borrow(|message| {
-            message
-                .as_ref()
-                .and_then(|message| CStr::from_bytes_until_nul(message).ok())
-                .expect("exit message is NUL-terminated")
-                .to_owned()
-        }),
-        _ => c"unknown reason".to_owned(),
-    }
-}
-
-fn client_exit() {
-    if file_write_left() == 0 {
-        proc_exit(&client_proc());
-    }
-}
-
 pub(crate) fn client_main(
     argv: &[CString],
     shell_command: Option<CString>,
@@ -227,14 +251,18 @@ pub(crate) fn client_main(
         }
         MSG_COMMAND
     };
-    CLIENT_SHELL_COMMAND.set(shell_command);
     let process_owner = proc_start(c"client");
-    CLIENT_PROC.set(process_owner.downgrade());
+    let client_flags = (flags as ::core::ffi::c_ulonglong | CLIENT_WRITE_ACK) as uint64_t;
+    let state_owner = refbox::RefBox::new(ClientState::new(
+        process_owner.downgrade(),
+        shell_command,
+        client_flags,
+    ));
+    let state = state_owner.downgrade();
     let result = (|| {
-        CLIENT_FLAGS.set((flags as ::core::ffi::c_ulonglong | CLIENT_WRITE_ACK) as uint64_t);
         log_debug(format_args!(
             "flags are {}",
-            log_hex(CLIENT_FLAGS.get() as ::core::ffi::c_ulonglong)
+            log_hex(client_flags as ::core::ffi::c_ulonglong)
         ));
         #[cfg(target_os = "linux")]
         let activated = systemd_activated();
@@ -243,7 +271,7 @@ pub(crate) fn client_main(
         let connection = if activated {
             Ok(server_start(flags, None, None))
         } else {
-            client_connect(&socket_path_cstr(), CLIENT_FLAGS.get())
+            client_connect(&socket_path_cstr(), client_flags)
         };
         let fd = match connection {
             Ok(fd) => fd,
@@ -274,10 +302,23 @@ pub(crate) fn client_main(
             }
         };
         let runtime = tiri_rt::Runtime::new().expect("tiri-rt initialization");
-        proc_set_signals(&client_proc(), Some(Box::new(client_signal)));
-        client_signal(ProcessSignal::Child);
-        let peer = proc_add_peer(&client_proc(), fd, Box::new(client_dispatch));
-        CLIENT_PEER.set(peer);
+        let proc = process_owner.downgrade();
+        let signal_state = state.clone();
+        proc_set_signals(
+            &proc,
+            Some(Box::new(move |sig| client_signal(&signal_state, sig))),
+        );
+        client_signal(&state, ProcessSignal::Child);
+        let dispatch_state = state.clone();
+        let peer = proc_add_peer(
+            &proc,
+            fd,
+            Box::new(move |message| client_dispatch(&dispatch_state, message)),
+        );
+        state_owner
+            .try_borrow_mut()
+            .expect("client state")
+            .peer = peer.clone();
         let cwd = find_cwd().unwrap_or_else(|| find_home_cstr().unwrap_or_else(|| c"/".to_owned()));
         let ttynam = tiri_sys::terminal_name(io::stdin().as_fd()).unwrap_or_default();
         let termname = env_cstring("TERM").unwrap_or_default();
@@ -291,7 +332,7 @@ pub(crate) fn client_main(
                 }
             }
         }
-        if CLIENT_FLAGS.get() & CLIENT_CONTROLCONTROL as uint64_t != 0 {
+        if client_flags & CLIENT_CONTROLCONTROL as uint64_t != 0 {
             saved_tio = match terminal_attributes(io::stdin().as_fd()) {
                 Ok(attributes) => attributes,
                 Err(error) => {
@@ -312,7 +353,14 @@ pub(crate) fn client_main(
             let _ = copy_speeds(&saved_tio, &mut tio);
             let _ = set_terminal_attributes(io::stdin().as_fd(), TCSANOW, &tio);
         }
-        client_send_identify(&ttynam, termname, &caps, &cwd, feat);
+        client_send_identify(
+            &state_owner.try_borrow().expect("client state"),
+            &ttynam,
+            termname,
+            &caps,
+            &cwd,
+            feat,
+        );
         if msg == MSG_COMMAND {
             let size: size_t = argv
                 .iter()
@@ -337,112 +385,111 @@ pub(crate) fn client_main(
                 eprintln!("command too long");
                 return 1;
             }
-            if proc_send(&client_peer(), msg, None, &data) != 0 {
+            if proc_send(&peer, msg, None, &data) != 0 {
                 eprintln!("failed to send command");
                 return 1;
             }
         } else if msg == MSG_SHELL {
-            proc_send(&client_peer(), msg, None, &[]);
+            proc_send(&peer, msg, None, &[]);
         }
-        proc_loop(&client_proc(), runtime, None);
-        if CLIENT_EXITTYPE.get() == MSG_EXEC {
-            if CLIENT_FLAGS.get() & CLIENT_CONTROLCONTROL as uint64_t != 0 {
+        proc_loop(&proc, runtime, None);
+        let mut s = state_owner.try_borrow_mut().expect("client state");
+        if s.exit_type == MSG_EXEC {
+            if s.flags & CLIENT_CONTROLCONTROL as uint64_t != 0 {
                 let _ = set_terminal_attributes(io::stdout().as_fd(), TCSAFLUSH, &saved_tio);
             }
-            let (shell, command) = CLIENT_EXEC_PAYLOAD
+            let (shell, command) = s
+                .exec_payload
                 .take()
                 .expect("MSG_EXEC requires a stored shell and command");
-            client_exec(&shell, &command);
+            client_exec(&s, &shell, &command);
         }
-        if CLIENT_ATTACHED.get() != 0 {
-            if CLIENT_EXITREASON.get() != CLIENT_EXIT_NONE {
+        if s.attached {
+            if s.exit_reason != CLIENT_EXIT_NONE {
                 let _ = io::stdout()
-                    .write_all(&[b"[", client_exit_message().as_bytes(), b"]\n"].concat());
+                    .write_all(&[b"[", s.exit_message().as_bytes(), b"]\n"].concat());
             }
             let ppid = std::os::unix::process::parent_id() as pid_t;
-            if CLIENT_EXITTYPE.get() == MSG_DETACHKILL && ppid > 1 {
+            if s.exit_type == MSG_DETACHKILL && ppid > 1 {
                 let _ = send_signal(ppid, SIGHUP);
             }
-        } else if CLIENT_FLAGS.get() & CLIENT_CONTROL as uint64_t != 0 {
-            if CLIENT_EXITREASON.get() != CLIENT_EXIT_NONE {
+        } else if s.flags & CLIENT_CONTROL as uint64_t != 0 {
+            if s.exit_reason != CLIENT_EXIT_NONE {
                 let _ = io::stdout()
-                    .write_all(&[b"%exit ", client_exit_message().as_bytes(), b"\n"].concat());
+                    .write_all(&[b"%exit ", s.exit_message().as_bytes(), b"\n"].concat());
             } else {
                 let _ = io::stdout().write_all(b"%exit\n");
             }
             let _ = io::stdout().flush();
-            if CLIENT_FLAGS.get() as ::core::ffi::c_ulonglong & CLIENT_CONTROL_WAITEXIT != 0 {
+            if s.flags as ::core::ffi::c_ulonglong & CLIENT_CONTROL_WAITEXIT != 0 {
                 control_wait_exit();
             }
-            if CLIENT_FLAGS.get() & CLIENT_CONTROLCONTROL as uint64_t != 0 {
+            if s.flags & CLIENT_CONTROLCONTROL as uint64_t != 0 {
                 let _ = io::stdout().write_all(b"\x1b\\");
                 let _ = io::stdout().flush();
                 let _ = set_terminal_attributes(io::stdout().as_fd(), TCSAFLUSH, &saved_tio);
             }
-        } else if CLIENT_EXITREASON.get() != CLIENT_EXIT_NONE {
-            let _ = io::stderr().write_all(&[client_exit_message().as_bytes(), b"\n"].concat());
+        } else if s.exit_reason != CLIENT_EXIT_NONE {
+            let _ = io::stderr().write_all(&[s.exit_message().as_bytes(), b"\n"].concat());
         }
         setblocking(io::stdin().as_fd(), 1);
         setblocking(io::stdout().as_fd(), 1);
         setblocking(io::stderr().as_fd(), 1);
-        CLIENT_EXITMESSAGE.take();
-        CLIENT_EXITSESSION.take();
-        CLIENT_SHELL_COMMAND.take();
-        CLIENT_EXITVAL.get()
+        s.exit_val
     })();
     drop(process_owner);
-    CLIENT_PEER.set(refbox::Weak::new());
-    CLIENT_PROC.set(refbox::Weak::new());
+    drop(state_owner);
     result
 }
 
 fn client_send_identify(
+    state: &ClientState,
     ttynam: &CStr,
     termname: &CStr,
     caps: &[CString],
     cwd: &CStr,
     feat: ::core::ffi::c_int,
 ) {
-    let flags: uint64_t = CLIENT_FLAGS.get();
+    let flags: uint64_t = state.flags;
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_LONGFLAGS,
         None,
         &bytes_of(&flags),
     );
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_LONGFLAGS,
         None,
-        &bytes_of(&CLIENT_FLAGS.get()),
+        &bytes_of(&state.flags),
     );
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_TERM,
         None,
         termname.to_bytes_with_nul(),
     );
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_FEATURES,
         None,
         &bytes_of(&feat),
     );
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_TTYNAME,
         None,
         ttynam.to_bytes_with_nul(),
     );
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_CWD,
         None,
         cwd.to_bytes_with_nul(),
     );
     for cap in caps {
         proc_send(
-            &client_peer(),
+            &state.peer,
             MSG_IDENTIFY_TERMINFO,
             None,
             cap.as_bytes_with_nul(),
@@ -452,15 +499,15 @@ fn client_send_identify(
         .as_fd()
         .try_clone_to_owned()
         .unwrap_or_else(|error| fatal(&error, |out| out.write_all(b"dup failed")));
-    proc_send(&client_peer(), MSG_IDENTIFY_STDIN, Some(fd), &[]);
+    proc_send(&state.peer, MSG_IDENTIFY_STDIN, Some(fd), &[]);
     let fd = io::stdout()
         .as_fd()
         .try_clone_to_owned()
         .unwrap_or_else(|error| fatal(&error, |out| out.write_all(b"dup failed")));
-    proc_send(&client_peer(), MSG_IDENTIFY_STDOUT, Some(fd), &[]);
+    proc_send(&state.peer, MSG_IDENTIFY_STDOUT, Some(fd), &[]);
     let pid = std::process::id() as pid_t;
     proc_send(
-        &client_peer(),
+        &state.peer,
         MSG_IDENTIFY_CLIENTPID,
         None,
         &bytes_of(&pid),
@@ -468,21 +515,21 @@ fn client_send_identify(
     for var in process_environment() {
         let var = var.as_bytes_with_nul();
         if var.len() <= (MAX_IMSGSIZE as usize).wrapping_sub(IMSG_HEADER_SIZE) {
-            proc_send(&client_peer(), MSG_IDENTIFY_ENVIRON, None, var);
+            proc_send(&state.peer, MSG_IDENTIFY_ENVIRON, None, var);
         }
     }
-    proc_send(&client_peer(), MSG_IDENTIFY_DONE, None, &[]);
+    proc_send(&state.peer, MSG_IDENTIFY_DONE, None, &[]);
 }
 
-fn client_exec(shell: &CStr, shellcmd: &CStr) -> ! {
+fn client_exec(state: &ClientState, shell: &CStr, shellcmd: &CStr) -> ! {
     log_debug(format_args!(
         "shell {}, command {}",
         log_cstr(shell),
         log_cstr(shellcmd)
     ));
-    let argv0 = shell_argv0_cstring(shell, CLIENT_FLAGS.get() & CLIENT_LOGIN as uint64_t != 0);
+    let argv0 = shell_argv0_cstring(shell, state.flags & CLIENT_LOGIN as uint64_t != 0);
     std::env::set_var("SHELL", OsStr::from_bytes(shell.to_bytes()));
-    proc_clear_signals(&client_proc(), 1);
+    proc_clear_signals(&state.proc, 1);
     setblocking(io::stdin().as_fd(), 1);
     setblocking(io::stdout().as_fd(), 1);
     setblocking(io::stderr().as_fd(), 1);
@@ -491,7 +538,7 @@ fn client_exec(shell: &CStr, shellcmd: &CStr) -> ! {
     fatal(&error, |out| out.write_all(b"execl failed"));
 }
 
-fn client_signal(sig: ProcessSignal) {
+fn client_signal(state: &refbox::Weak<ClientState>, sig: ProcessSignal) {
     log_debug(format_args!(
         "{}: {}",
         "client_signal",
@@ -506,94 +553,90 @@ fn client_signal(sig: ProcessSignal) {
                 Err(error) => log_debug(format_args!("waitpid failed: {}", ErrorText(&error))),
             }
         }
-    } else if CLIENT_ATTACHED.get() == 0 {
+        return;
+    }
+    let Ok(mut state) = state.try_borrow_mut() else {
+        return;
+    };
+    if !state.attached {
         if sig == ProcessSignal::Terminate || sig == ProcessSignal::Hangup {
-            proc_exit(&client_proc());
+            proc_exit(&state.proc);
         }
     } else {
         match sig {
             ProcessSignal::Hangup => {
-                CLIENT_EXITREASON.set(CLIENT_EXIT_LOST_TTY);
-                CLIENT_EXITVAL.set(1);
-                proc_send(&client_peer(), MSG_EXITING, None, &[]);
+                state.exit_reason = CLIENT_EXIT_LOST_TTY;
+                state.exit_val = 1;
+                proc_send(&state.peer, MSG_EXITING, None, &[]);
             }
             ProcessSignal::Terminate => {
-                if CLIENT_SUSPENDED.get() == 0 {
-                    CLIENT_EXITREASON.set(CLIENT_EXIT_TERMINATED);
+                if !state.suspended {
+                    state.exit_reason = CLIENT_EXIT_TERMINATED;
                 }
-                CLIENT_EXITVAL.set(1);
-                proc_send(&client_peer(), MSG_EXITING, None, &[]);
+                state.exit_val = 1;
+                proc_send(&state.peer, MSG_EXITING, None, &[]);
             }
             ProcessSignal::WindowChange => {
-                proc_send(&client_peer(), MSG_RESIZE, None, &[]);
+                proc_send(&state.peer, MSG_RESIZE, None, &[]);
             }
             ProcessSignal::Continue => {
                 if let Err(error) = set_signal_disposition(SIGTSTP, SignalDisposition::Ignore) {
                     fatal(&error, |out| out.write_all(b"sigaction failed"));
                 }
-                proc_send(&client_peer(), MSG_WAKEUP, None, &[]);
-                CLIENT_SUSPENDED.set(0);
+                proc_send(&state.peer, MSG_WAKEUP, None, &[]);
+                state.suspended = false;
             }
             _ => {}
         }
     }
 }
 
-fn client_file_check_cb() {
-    if CLIENT_EXITFLAG.get() != 0 {
-        client_exit();
+fn client_file_check_cb(state: &refbox::Weak<ClientState>) {
+    if let Ok(state) = state.try_borrow() {
+        if state.exit_flag {
+            state.exit();
+        }
     }
 }
 
-fn client_dispatch(message: PeerMessage<'_>) {
+fn client_dispatch(state: &refbox::Weak<ClientState>, message: PeerMessage<'_>) {
     let imsg = match message {
         PeerMessage::Disconnected => {
-            if CLIENT_EXITFLAG.get() == 0 {
-                CLIENT_EXITREASON.set(CLIENT_EXIT_LOST_SERVER);
-                CLIENT_EXITVAL.set(1);
+            if let Ok(mut s) = state.try_borrow_mut() {
+                if !s.exit_flag {
+                    s.exit_reason = CLIENT_EXIT_LOST_SERVER;
+                    s.exit_val = 1;
+                }
+                proc_exit(&s.proc);
             }
-            proc_exit(&client_proc());
             return;
         }
         PeerMessage::Message(imsg) => imsg,
     };
-    if CLIENT_ATTACHED.get() != 0 {
-        client_dispatch_attached(imsg);
+    let attached = state.try_borrow().expect("client state").attached;
+    if attached {
+        client_dispatch_attached(state, imsg);
     } else {
-        client_dispatch_wait(imsg);
+        client_dispatch_wait(state, imsg);
     }
 }
 
-fn client_dispatch_exit_message(data: &[u8]) {
-    let header = ::core::mem::size_of::<::core::ffi::c_int>();
-    if data.len() < header && !data.is_empty() {
-        fatalx(|out| out.write_all(b"bad MSG_EXIT size"));
-    }
-    if let Some(retval) = read_plain::<::core::ffi::c_int>(data) {
-        CLIENT_EXITVAL.set(retval);
-    }
-    if data.len() > header {
-        let mut message = data[header..].to_vec();
-        *message.last_mut().unwrap() = 0;
-        CLIENT_EXITMESSAGE.set(Some(message));
-        CLIENT_EXITREASON.set(CLIENT_EXIT_MESSAGE_PROVIDED);
-    }
-}
-
-fn client_dispatch_wait(imsg: &mut imsg) {
+fn client_dispatch_wait(state: &refbox::Weak<ClientState>, imsg: &mut imsg) {
     let datalen = imsg.data.len() as ssize_t;
     match imsg.hdr.type_0 {
         MSG_EXIT | MSG_SHUTDOWN => {
-            client_dispatch_exit_message(&imsg.data);
-            CLIENT_EXITFLAG.set(1);
-            client_exit();
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.dispatch_exit_message(&imsg.data);
+            s.exit_flag = true;
+            s.exit();
         }
         MSG_READY => {
             if datalen != 0 {
                 fatalx(|out| out.write_all(b"bad MSG_READY size"));
             }
-            CLIENT_ATTACHED.set(1);
-            proc_send(&client_peer(), MSG_RESIZE, None, &[]);
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.attached = true;
+            proc_send(&s.peer, MSG_RESIZE, None, &[]);
         }
         MSG_VERSION => {
             if datalen != 0 {
@@ -604,51 +647,72 @@ fn client_dispatch_wait(imsg: &mut imsg) {
                 PROTOCOL_VERSION,
                 imsg.hdr.peerid & 0xff as uint32_t,
             );
-            CLIENT_EXITVAL.set(1);
-            proc_exit(&client_proc());
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.exit_val = 1;
+            proc_exit(&s.proc);
         }
         MSG_FLAGS => {
             if datalen as usize != ::core::mem::size_of::<uint64_t>() {
                 fatalx(|out| out.write_all(b"bad MSG_FLAGS string"));
             }
-            CLIENT_FLAGS.set(read_plain(&imsg.data).expect("checked MSG_FLAGS size"));
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.flags = read_plain(&imsg.data).expect("checked MSG_FLAGS size");
             log_debug(format_args!(
                 "new flags are {}",
-                log_hex(CLIENT_FLAGS.get() as ::core::ffi::c_ulonglong)
+                log_hex(s.flags as ::core::ffi::c_ulonglong)
             ));
         }
         MSG_SHELL => {
             let Some(shell) = imsg_string(imsg) else {
                 fatalx(|out| out.write_all(b"bad MSG_SHELL string"));
             };
-            let Some(command) = CLIENT_SHELL_COMMAND.take() else {
+            let mut s = state.try_borrow_mut().expect("client state");
+            let Some(command) = s.shell_command.take() else {
                 fatalx(|out| out.write_all(b"unexpected MSG_SHELL"));
             };
-            client_exec(shell, &command);
+            client_exec(&s, shell, &command);
         }
         MSG_DETACH | MSG_DETACHKILL => {
-            proc_send(&client_peer(), MSG_EXITING, None, &[]);
+            let s = state.try_borrow().expect("client state");
+            proc_send(&s.peer, MSG_EXITING, None, &[]);
         }
         MSG_EXITED => {
-            proc_exit(&client_proc());
+            let s = state.try_borrow().expect("client state");
+            proc_exit(&s.proc);
         }
         MSG_READ_OPEN => {
+            let (peer, control_flag) = {
+                let s = state.try_borrow().expect("client state");
+                (
+                    s.peer.clone(),
+                    (s.flags & CLIENT_CONTROL as uint64_t == 0) as ::core::ffi::c_int,
+                )
+            };
+            let cb_state = state.clone();
             file_read_open(
-                &client_peer(),
+                &peer,
                 imsg,
-                (CLIENT_FLAGS.get() & CLIENT_CONTROL as uint64_t == 0) as ::core::ffi::c_int,
-                Some(Box::new(|_| client_file_check_cb())),
+                control_flag,
+                Some(Box::new(move |_| client_file_check_cb(&cb_state))),
             );
         }
         MSG_READ_CANCEL => {
             file_read_cancel(imsg);
         }
         MSG_WRITE_OPEN => {
+            let (peer, control_flag) = {
+                let s = state.try_borrow().expect("client state");
+                (
+                    s.peer.clone(),
+                    (s.flags & CLIENT_CONTROL as uint64_t == 0) as ::core::ffi::c_int,
+                )
+            };
+            let cb_state = state.clone();
             file_write_open(
-                &client_peer(),
+                &peer,
                 imsg,
-                (CLIENT_FLAGS.get() & CLIENT_CONTROL as uint64_t == 0) as ::core::ffi::c_int,
-                Some(Box::new(|_| client_file_check_cb())),
+                control_flag,
+                Some(Box::new(move |_| client_file_check_cb(&cb_state))),
             );
         }
         MSG_WRITE => {
@@ -659,7 +723,8 @@ fn client_dispatch_wait(imsg: &mut imsg) {
         }
         MSG_STDERR | MSG_STDIN | MSG_STDOUT => {
             eprintln!("server version is too old for client");
-            proc_exit(&client_proc());
+            let s = state.try_borrow().expect("client state");
+            proc_exit(&s.proc);
         }
         _ => {
             log_debug(format_args!("unknown message type {}", { imsg.hdr.type_0 }));
@@ -667,31 +732,33 @@ fn client_dispatch_wait(imsg: &mut imsg) {
     }
 }
 
-fn client_dispatch_attached(imsg: &mut imsg) {
+fn client_dispatch_attached(state: &refbox::Weak<ClientState>, imsg: &mut imsg) {
     let datalen = imsg.data.len() as ssize_t;
     match imsg.hdr.type_0 {
         MSG_FLAGS => {
             if datalen as usize != ::core::mem::size_of::<uint64_t>() {
                 fatalx(|out| out.write_all(b"bad MSG_FLAGS string"));
             }
-            CLIENT_FLAGS.set(read_plain(&imsg.data).expect("checked MSG_FLAGS size"));
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.flags = read_plain(&imsg.data).expect("checked MSG_FLAGS size");
             log_debug(format_args!(
                 "new flags are {}",
-                log_hex(CLIENT_FLAGS.get() as ::core::ffi::c_ulonglong)
+                log_hex(s.flags as ::core::ffi::c_ulonglong)
             ));
         }
         MSG_DETACH | MSG_DETACHKILL => {
             let Some(session) = imsg_string(imsg) else {
                 fatalx(|out| out.write_all(b"bad MSG_DETACH string"));
             };
-            CLIENT_EXITSESSION.set(Some(session.to_owned()));
-            CLIENT_EXITTYPE.set(imsg.hdr.type_0);
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.exit_session = Some(session.to_owned());
+            s.exit_type = imsg.hdr.type_0;
             if imsg.hdr.type_0 == MSG_DETACHKILL {
-                CLIENT_EXITREASON.set(CLIENT_EXIT_DETACHED_HUP);
+                s.exit_reason = CLIENT_EXIT_DETACHED_HUP;
             } else {
-                CLIENT_EXITREASON.set(CLIENT_EXIT_DETACHED);
+                s.exit_reason = CLIENT_EXIT_DETACHED;
             }
-            proc_send(&client_peer(), MSG_EXITING, None, &[]);
+            proc_send(&s.peer, MSG_EXITING, None, &[]);
         }
         MSG_EXEC => {
             let Some(command) = imsg_string(imsg)
@@ -701,30 +768,34 @@ fn client_dispatch_attached(imsg: &mut imsg) {
             };
             let shell = CStr::from_bytes_until_nul(&imsg.data[command.to_bytes_with_nul().len()..])
                 .expect("the payload ends in a NUL");
-            CLIENT_EXEC_PAYLOAD.set(Some((shell.to_owned(), command.to_owned())));
-            CLIENT_EXITTYPE.set(imsg.hdr.type_0);
-            proc_send(&client_peer(), MSG_EXITING, None, &[]);
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.exec_payload = Some((shell.to_owned(), command.to_owned()));
+            s.exit_type = imsg.hdr.type_0;
+            proc_send(&s.peer, MSG_EXITING, None, &[]);
         }
         MSG_EXIT => {
-            client_dispatch_exit_message(&imsg.data);
-            if CLIENT_EXITREASON.get() == CLIENT_EXIT_NONE {
-                CLIENT_EXITREASON.set(CLIENT_EXIT_EXITED);
+            let mut s = state.try_borrow_mut().expect("client state");
+            s.dispatch_exit_message(&imsg.data);
+            if s.exit_reason == CLIENT_EXIT_NONE {
+                s.exit_reason = CLIENT_EXIT_EXITED;
             }
-            proc_send(&client_peer(), MSG_EXITING, None, &[]);
+            proc_send(&s.peer, MSG_EXITING, None, &[]);
         }
         MSG_EXITED => {
             if datalen != 0 {
                 fatalx(|out| out.write_all(b"bad MSG_EXITED size"));
             }
-            proc_exit(&client_proc());
+            let s = state.try_borrow().expect("client state");
+            proc_exit(&s.proc);
         }
         MSG_SHUTDOWN => {
             if datalen != 0 {
                 fatalx(|out| out.write_all(b"bad MSG_SHUTDOWN size"));
             }
-            proc_send(&client_peer(), MSG_EXITING, None, &[]);
-            CLIENT_EXITREASON.set(CLIENT_EXIT_SERVER_EXITED);
-            CLIENT_EXITVAL.set(1);
+            let mut s = state.try_borrow_mut().expect("client state");
+            proc_send(&s.peer, MSG_EXITING, None, &[]);
+            s.exit_reason = CLIENT_EXIT_SERVER_EXITED;
+            s.exit_val = 1;
         }
         MSG_SUSPEND => {
             if datalen != 0 {
@@ -733,7 +804,7 @@ fn client_dispatch_attached(imsg: &mut imsg) {
             if let Err(error) = set_signal_disposition(SIGTSTP, SignalDisposition::Default) {
                 fatal(&error, |out| out.write_all(b"sigaction failed"));
             }
-            CLIENT_SUSPENDED.set(1);
+            state.try_borrow_mut().expect("client state").suspended = true;
             let _ = send_signal(std::process::id() as pid_t, SIGTSTP);
         }
         MSG_LOCK => {
@@ -741,7 +812,8 @@ fn client_dispatch_attached(imsg: &mut imsg) {
                 fatalx(|out| out.write_all(b"bad MSG_LOCK string"));
             };
             system(command);
-            proc_send(&client_peer(), MSG_UNLOCK, None, &[]);
+            let s = state.try_borrow().expect("client state");
+            proc_send(&s.peer, MSG_UNLOCK, None, &[]);
         }
         _ => {
             log_debug(format_args!("unknown message type {}", { imsg.hdr.type_0 }));
