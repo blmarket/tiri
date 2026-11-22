@@ -1,7 +1,8 @@
 //! Single-threaded local-waker async runtime for `tiri`.
-#![feature(local_waker)]
+#![feature(context_ext, local_waker)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod depth;
 mod fd_passing;
 mod listener;
 pub mod oneshot;
@@ -12,6 +13,7 @@ mod waits;
 
 use std::os::fd::OwnedFd;
 
+pub use depth::{DepthCountedFuture, DepthExceeded};
 pub use listener::Listener;
 pub use readiness::Io;
 pub use runtime::{Handle, Runtime, Task};

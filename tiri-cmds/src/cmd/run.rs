@@ -9,8 +9,7 @@ use std::ffi::CString;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use tiri_core::actions::Target;
-use tiri_core::actions::{CmdFailed, CmdResult, Context, ProgramRef};
+use tiri_core::actions::{CmdFailed, CmdResult, Context, ProgramRef, Target};
 use tiri_core::arguments::args_get;
 use tiri_core::cfg::cfg_finished;
 use tiri_core::control::next_control_guard_stamp;
@@ -23,7 +22,10 @@ use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{__uid_t, uid_t};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::key::{KEYC_NONE, key_code, key_event};
+use tiri_core::tiri_rt::{DepthCountedFuture, DepthExceeded};
 use tiri_core::tiri_sys::{user_id, user_name};
+
+const MAX_COMMAND_DEPTH: u32 = 50;
 
 pub fn run(program: ProgramRef, mut context: Context) -> Pin<Box<dyn Future<Output = CmdResult>>> {
     if std::rc::Weak::ptr_eq(&context.client, &std::rc::Weak::new()) {
@@ -42,67 +44,17 @@ pub(crate) fn spawn(owner: Option<&ClientRef>, list: Rc<cmd_list>, context: Cont
     });
 }
 
-const MAX_RUN_DEPTH: u32 = 50;
-
-thread_local! {
-    static RUN_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-struct DepthGuard;
-
-impl Drop for DepthGuard {
-    fn drop(&mut self) {
-        RUN_DEPTH.with(|depth| depth.set(depth.get() - 1));
-    }
-}
-
-fn enter_run_depth() -> Option<DepthGuard> {
-    RUN_DEPTH.with(|depth| {
-        let current = depth.get();
-        if current > MAX_RUN_DEPTH {
-            return None;
-        }
-        depth.set(current + 1);
-        Some(DepthGuard)
-    })
-}
-
-pub(crate) fn run_list<'a>(
-    list: &'a cmd_list,
-    context: &'a mut Context,
-) -> impl Future<Output = CmdResult> + 'a {
-    let client = context.client.clone();
-    let source = list
-        .groups
-        .first()
-        .and_then(|group| group.first())
-        .and_then(|cmd_ref| cmd_ref.file.clone().map(|file| (file, cmd_ref.line)));
-    let mut inner = Box::pin(async move {
-        let mut last: CmdResult = Ok(());
-        for group in &list.groups {
-            for cmd_ref in group {
-                last = run_one(cmd_ref, context).await;
-                if last.is_err() {
-                    break;
-                }
+pub(crate) async fn run_list(list: &cmd_list, context: &mut Context) -> CmdResult {
+    let mut last: CmdResult = Ok(());
+    for group in &list.groups {
+        for cmd_ref in group {
+            last = run_one(cmd_ref, context).await;
+            if last.is_err() {
+                break;
             }
         }
-        last
-    });
-    std::future::poll_fn(move |cx| {
-        let Some(_guard) = enter_run_depth() else {
-            let client = client.upgrade();
-            let source = source
-                .as_ref()
-                .filter(|_| client.is_none())
-                .map(|(file, line)| (file.as_c_str(), *line));
-            ClientRef::report_error(client.as_ref(), source, |out| {
-                out.write_all(b"too many nested commands")
-            });
-            return std::task::Poll::Ready(Err(CmdFailed));
-        };
-        inner.as_mut().poll(cx)
-    })
+    }
+    last
 }
 
 fn command_client_name(c: Option<&ClientRef>) -> CString {
@@ -172,7 +124,20 @@ async fn run_one(cmd_ref: &cmd, context: &mut Context) -> CmdResult {
     let exec = cmd_get_entry(cmd_ref)
         .exec
         .expect("non-null function pointer");
-    run_with_exec(cmd_ref, context, exec).await
+    match DepthCountedFuture::new(
+        Box::pin(run_with_exec(cmd_ref, context, exec)),
+        MAX_COMMAND_DEPTH,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(DepthExceeded) => {
+            invocation::error(cmd_ref, &context.client, |out| {
+                out.write_all(b"too many nested commands")
+            });
+            Err(CmdFailed)
+        }
+    }
 }
 
 pub(crate) async fn run_with_exec<F>(cmd_ref: &cmd, context: &mut Context, exec: F) -> CmdResult
