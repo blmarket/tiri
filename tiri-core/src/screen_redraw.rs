@@ -896,7 +896,7 @@ fn redraw_get_scene(client_owner: &ClientRef) -> Option<Box<redraw_scene>> {
     )
     .expect("current window");
     let tty_window_view { ox, oy, sx, sy, .. } = redraw_get_window_offset(client_owner);
-    let scene = client_owner.take_redraw_scene();
+    let scene = client_owner.take_redraw_scene(&window_owner);
     let reason = match scene.as_deref() {
         None => Some("missing"),
         Some(scene) if !scene.w.ptr_eq(&WindowRef::downgrade(&window_owner)) => {

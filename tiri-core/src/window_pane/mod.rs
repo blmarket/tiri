@@ -655,7 +655,7 @@ fn window_pane_destroy(pane_owner: &Rc<std::cell::RefCell<window_pane>>) {
 
 /// Output one read callback parses at most, reading what the pane already
 /// has after each chunk, so one screen write covers a burst.
-const PANE_READ_BATCH: usize = 65536;
+const PANE_READ_BATCH: usize = 262144;
 
 fn window_pane_read_callback(owner: &Rc<std::cell::RefCell<window_pane>>) {
     let input = owner.borrow().event.clone();

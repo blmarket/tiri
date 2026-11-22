@@ -140,6 +140,22 @@ pub struct window_copy_mode_data {
     pub dragtimer: Option<Timer>,
     pub refresh_timer: Option<Timer>,
     pub refresh_active: ::core::ffi::c_int,
+    cached_styles: Option<WindowCopyCachedStyles>,
+    cached_pos_time: Option<(time_t, String)>,
+}
+
+#[derive(Clone, Copy)]
+struct WindowCopyCachedStyles {
+    gc: grid_cell,
+    mgc: grid_cell,
+    cgc: grid_cell,
+    mkgc: grid_cell,
+    clgc: grid_cell,
+    ln_gc: grid_cell,
+    cur_ln_gc: grid_cell,
+    width: u_int,
+    mode: ::core::ffi::c_int,
+    keys: ::core::ffi::c_int,
 }
 
 impl window_copy_mode_data {
@@ -227,6 +243,8 @@ impl Default for window_copy_mode_data {
             dragtimer: None,
             refresh_timer: None,
             refresh_active: 0,
+            cached_styles: None,
+            cached_pos_time: None,
         }
     }
 }
@@ -7092,6 +7110,8 @@ struct window_copy_line_styles {
     keys: ::core::ffi::c_int,
     position: Option<CString>,
 }
+const DEFAULT_COPY_MODE_POSITION_FORMAT: &CStr = c"#[align=right]#{t/p:top_line_time}#{?#{e|>:#{top_line_time},0}, ,}[#{copy_position}/#{copy_position_limit}]#{?search_timed_out, (timed out),#{?search_count, (#{search_count}#{?search_count_partial,+,} results),}}";
+
 fn window_copy_line_styles(
     mut wme: refbox::Weak<window_mode_entry>,
     with_position: bool,
@@ -7103,68 +7123,135 @@ fn window_copy_line_styles(
         .upgrade()
         .expect("mode belongs to a live pane");
     let options_window = mode_pane_owner.window_observer();
-    let mut styles = window_copy_line_styles {
-        gc: grid_default_cell,
-        mgc: grid_default_cell,
-        cgc: grid_default_cell,
-        mkgc: grid_default_cell,
-        clgc: grid_default_cell,
-        ln_gc: grid_default_cell,
-        cur_ln_gc: grid_default_cell,
-        width: window_copy_line_number_width(wme.clone()),
-        mode: 0,
-        keys: 0,
-        position: None,
-    };
-    let mut ft_owner = format_create_defaults(
-        None,
-        None,
-        None,
-        (refbox::Weak::new()).clone(),
-        Some(&mode_pane_owner),
-    );
-    let ft = &mut *ft_owner;
-    for (gc, option) in [
-        (&mut styles.gc, c"copy-mode-position-style"),
-        (&mut styles.mgc, c"copy-mode-match-style"),
-        (&mut styles.cgc, c"copy-mode-current-match-style"),
-        (&mut styles.mkgc, c"copy-mode-mark-style"),
-        (&mut styles.clgc, c"copy-mode-current-line-style"),
-    ] {
-        style_apply_with_options(
-            gc,
-            option,
-            Some(&mut *ft),
-            &OptionsScope::Window(options_window.clone()),
-        );
-        gc.flags = (gc.flags as ::core::ffi::c_int | GRID_FLAG_NOPALETTE) as u_char;
-    }
-    if styles.width != 0 as u_int {
+    let width = window_copy_line_number_width(wme.clone());
+    let data_cell = window_copy_data(&wme);
+
+    let cached = data_cell.borrow().cached_styles;
+    let mut ft_owner: Option<Box<format_tree>> = None;
+
+    let mut styles = if let Some(c) = cached.filter(|c| c.width == width) {
+        window_copy_line_styles {
+            gc: c.gc,
+            mgc: c.mgc,
+            cgc: c.cgc,
+            mkgc: c.mkgc,
+            clgc: c.clgc,
+            ln_gc: c.ln_gc,
+            cur_ln_gc: c.cur_ln_gc,
+            width: c.width,
+            mode: c.mode,
+            keys: c.keys,
+            position: None,
+        }
+    } else {
+        let mut styles = window_copy_line_styles {
+            gc: grid_default_cell,
+            mgc: grid_default_cell,
+            cgc: grid_default_cell,
+            mkgc: grid_default_cell,
+            clgc: grid_default_cell,
+            ln_gc: grid_default_cell,
+            cur_ln_gc: grid_default_cell,
+            width,
+            mode: 0,
+            keys: 0,
+            position: None,
+        };
+        let mut cacheable = true;
+        {
+            let win = options_window.upgrade().expect("live copy-mode window");
+            let opts = win.borrow_options_mut();
+            for opt in [
+                c"copy-mode-position-style",
+                c"copy-mode-match-style",
+                c"copy-mode-current-match-style",
+                c"copy-mode-mark-style",
+                c"copy-mode-current-line-style",
+            ] {
+                if options_get_string(&opts, opt).to_bytes().contains(&b'#') {
+                    cacheable = false;
+                    break;
+                }
+            }
+            if cacheable && styles.width != 0 {
+                for opt in [
+                    c"copy-mode-line-number-style",
+                    c"copy-mode-current-line-number-style",
+                ] {
+                    if options_get_string(&opts, opt).to_bytes().contains(&b'#') {
+                        cacheable = false;
+                        break;
+                    }
+                }
+            }
+        }
+        let ft = ft_owner.get_or_insert_with(|| {
+            format_create_defaults(
+                None,
+                None,
+                None,
+                (refbox::Weak::new()).clone(),
+                Some(&mode_pane_owner),
+            )
+        });
         for (gc, option) in [
-            (&mut styles.ln_gc, c"copy-mode-line-number-style"),
-            (
-                &mut styles.cur_ln_gc,
-                c"copy-mode-current-line-number-style",
-            ),
+            (&mut styles.gc, c"copy-mode-position-style"),
+            (&mut styles.mgc, c"copy-mode-match-style"),
+            (&mut styles.cgc, c"copy-mode-current-match-style"),
+            (&mut styles.mkgc, c"copy-mode-mark-style"),
+            (&mut styles.clgc, c"copy-mode-current-line-style"),
         ] {
             style_apply_with_options(
                 gc,
                 option,
-                Some(&mut *ft),
+                Some(&mut **ft),
                 &OptionsScope::Window(options_window.clone()),
             );
             gc.flags = (gc.flags as ::core::ffi::c_int | GRID_FLAG_NOPALETTE) as u_char;
         }
-        styles.mode = window_copy_line_number_mode(wme.clone());
-    }
-    styles.keys = options_get_number(
-        &options_window
-            .upgrade()
-            .expect("live copy-mode window")
-            .borrow_options_mut(),
-        c"mode-keys",
-    ) as ::core::ffi::c_int;
-    if with_position && window_copy_data(&wme).borrow().hide_position == 0 {
+        if styles.width != 0 as u_int {
+            for (gc, option) in [
+                (&mut styles.ln_gc, c"copy-mode-line-number-style"),
+                (
+                    &mut styles.cur_ln_gc,
+                    c"copy-mode-current-line-number-style",
+                ),
+            ] {
+                style_apply_with_options(
+                    gc,
+                    option,
+                    Some(&mut **ft),
+                    &OptionsScope::Window(options_window.clone()),
+                );
+                gc.flags = (gc.flags as ::core::ffi::c_int | GRID_FLAG_NOPALETTE) as u_char;
+            }
+            styles.mode = window_copy_line_number_mode(wme.clone());
+        }
+        styles.keys = options_get_number(
+            &options_window
+                .upgrade()
+                .expect("live copy-mode window")
+                .borrow_options_mut(),
+            c"mode-keys",
+        ) as ::core::ffi::c_int;
+        if cacheable {
+            data_cell.borrow_mut().cached_styles = Some(WindowCopyCachedStyles {
+                gc: styles.gc,
+                mgc: styles.mgc,
+                cgc: styles.cgc,
+                mkgc: styles.mkgc,
+                clgc: styles.clgc,
+                ln_gc: styles.ln_gc,
+                cur_ln_gc: styles.cur_ln_gc,
+                width: styles.width,
+                mode: styles.mode,
+                keys: styles.keys,
+            });
+        }
+        styles
+    };
+
+    if with_position && data_cell.borrow().hide_position == 0 {
         let position_format = options_get_string(
             &options_window
                 .upgrade()
@@ -7173,9 +7260,81 @@ fn window_copy_line_styles(
             c"copy-mode-position-format",
         );
         if !position_format.is_empty() {
-            let expanded = format_expand_cstring(ft, &position_format);
-            if !expanded.is_empty() {
+            let fast = if position_format.as_c_str() == DEFAULT_COPY_MODE_POSITION_FORMAT {
+                let (top_time, timeout, searchcount, position, limit, cached_time) = {
+                    let data = data_cell.borrow();
+                    let gd = data.backing().grid();
+                    let hsize = gd.hsize;
+                    let gl = &gd.linedata[hsize.wrapping_sub(data.oy) as usize];
+                    let (position, limit) =
+                        if window_copy_line_number_is_absolute(wme.clone()) != 0 {
+                            (
+                                hsize.wrapping_sub(data.oy).wrapping_add(1 as u_int),
+                                hsize.wrapping_add(gd.sy),
+                            )
+                        } else {
+                            (data.oy, hsize)
+                        };
+                    (
+                        grid_line_time(gl),
+                        data.timeout,
+                        data.searchcount,
+                        position,
+                        limit,
+                        data.cached_pos_time.clone(),
+                    )
+                };
+                if timeout == 0 && searchcount == 0 {
+                    if top_time == 0 {
+                        CString::new(format!("#[align=right][{position}/{limit}]")).ok()
+                    } else if let Some((_, formatted)) =
+                        cached_time.filter(|(t, _)| *t == top_time)
+                    {
+                        CString::new(format!("#[align=right]{formatted} [{position}/{limit}]")).ok()
+                    } else {
+                        let ft = ft_owner.get_or_insert_with(|| {
+                            format_create_defaults(
+                                None,
+                                None,
+                                None,
+                                (refbox::Weak::new()).clone(),
+                                Some(&mode_pane_owner),
+                            )
+                        });
+                        let formatted = format_expand_cstring(ft, c"#{t/p:top_line_time}");
+                        if let Ok(s) = formatted.to_str() {
+                            let s = s.to_owned();
+                            let out =
+                                CString::new(format!("#[align=right]{s} [{position}/{limit}]"))
+                                    .ok();
+                            data_cell.borrow_mut().cached_pos_time = Some((top_time, s));
+                            out
+                        } else {
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(expanded) = fast {
                 styles.position = Some(expanded);
+            } else {
+                let ft = ft_owner.get_or_insert_with(|| {
+                    format_create_defaults(
+                        None,
+                        None,
+                        None,
+                        (refbox::Weak::new()).clone(),
+                        Some(&mode_pane_owner),
+                    )
+                });
+                let expanded = format_expand_cstring(ft, &position_format);
+                if !expanded.is_empty() {
+                    styles.position = Some(expanded);
+                }
             }
         }
     }
@@ -7423,6 +7582,7 @@ fn window_copy_redraw_screen(mut wme: refbox::Weak<window_mode_entry>) {
     window_copy_redraw_lines(wme.clone(), 0 as u_int, sy);
 }
 fn window_copy_style_changed(mut wme: refbox::Weak<window_mode_entry>) {
+    window_copy_data(&wme).borrow_mut().cached_styles = None;
     if !window_copy_data(&wme)
         .borrow()
         .screen

@@ -60,8 +60,28 @@ impl<T> GridArray<T> {
     pub(crate) fn resize_with(&mut self, len: usize, init: impl FnMut() -> T) {
         self.storage().resize_with(len, init);
     }
+    pub(crate) fn reserve(&mut self, additional: usize) {
+        self.storage().reserve(additional);
+    }
     pub(crate) fn clear(&mut self) {
         self.0 = None;
+    }
+    /// Drop all elements while retaining the heap allocation for reuse.
+    pub(crate) fn clear_keep_capacity(&mut self) {
+        if let Some(storage) = &mut self.0 {
+            storage.0.clear();
+        }
+    }
+    pub(crate) fn truncate(&mut self, len: usize) {
+        if let Some(storage) = &mut self.0 {
+            storage.0.truncate(len);
+        }
+    }
+    pub(crate) fn extend_from_slice(&mut self, slice: &[T])
+    where
+        T: Copy,
+    {
+        self.storage().extend_from_slice(slice);
     }
 }
 

@@ -2268,6 +2268,9 @@ fn screen_write_collect_flush_line(
     mut y: u_int,
     r: &mut Vec<visible_range>,
 ) -> u_int {
+    if ctx.with_screen(|s| s.write_rows()[y as usize].items.is_empty()) {
+        return 0 as u_int;
+    }
     let write_pane_owner = ctx.wp.upgrade();
     let write_pane = write_pane_owner.as_ref();
     let wp = write_pane;

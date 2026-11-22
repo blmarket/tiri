@@ -428,6 +428,28 @@ fn input_print(ictx: &mut input_ctx, sctx: &mut screen_write_ctx, byte: u8) {
 /// Print the run of printable ASCII at the start of `bytes` as
 /// [`input_print`] would byte by byte, returning its length; zero when a
 /// pending UTF-8 character or the line-drawing set needs the byte path.
+#[inline]
+fn ascii_printable_run_len(bytes: &[u8]) -> usize {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut offset = 0;
+    while offset + 8 <= bytes.len() {
+        let w = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+        let lo = w & !HI;
+        let non_ascii = w & HI;
+        let below_20 = ((lo | HI) - 0x2020_2020_2020_2020) ^ HI;
+        let is_del = lo + 0x0101_0101_0101_0101;
+        let bad = (non_ascii | below_20 | is_del) & HI;
+        if bad != 0 {
+            return offset + (bad.trailing_zeros() / 8) as usize;
+        }
+        offset += 8;
+    }
+    while offset < bytes.len() && (0x20..0x7f).contains(&bytes[offset]) {
+        offset += 1;
+    }
+    offset
+}
+
 fn input_print_run(ictx: &mut input_ctx, sctx: &mut screen_write_ctx, bytes: &[u8]) -> usize {
     let set = if ictx.cell.set == 0 {
         ictx.cell.g0set
@@ -437,10 +459,7 @@ fn input_print_run(ictx: &mut input_ctx, sctx: &mut screen_write_ctx, bytes: &[u
     if ictx.utf8started != 0 || set == 1 {
         return 0;
     }
-    let length = bytes
-        .iter()
-        .position(|byte| !(0x20..0x7f).contains(byte))
-        .unwrap_or(bytes.len());
+    let length = ascii_printable_run_len(bytes);
     let Some(&last) = bytes[..length].last() else {
         return 0;
     };

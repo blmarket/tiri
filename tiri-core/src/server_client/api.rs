@@ -267,7 +267,10 @@ pub trait Client {
     fn terminal_started(&self) -> bool;
     fn terminal_view(&self) -> crate::shared::tty::tty_window_view;
     /// An active render owns its scene across formatting and overlay callbacks.
-    fn take_redraw_scene(&self) -> Option<Box<crate::shared::redraw::redraw_scene>>;
+    fn take_redraw_scene(
+        &self,
+        window: &WindowRef,
+    ) -> Option<Box<crate::shared::redraw::redraw_scene>>;
     /// Keep a replacement installed by a nested render, if one exists.
     fn restore_redraw_scene(&self, scene: Box<crate::shared::redraw::redraw_scene>);
     fn schedule_format_cycle(&self, interval_ms: i32);
@@ -567,14 +570,29 @@ impl Client for ClientRef {
     fn terminal_view(&self) -> crate::shared::tty::tty_window_view {
         tty_window_offset(&self.borrow().tty)
     }
-    fn take_redraw_scene(&self) -> Option<Box<crate::shared::redraw::redraw_scene>> {
-        self.borrow_mut().redraw_scene.take()
+    fn take_redraw_scene(
+        &self,
+        window: &WindowRef,
+    ) -> Option<Box<crate::shared::redraw::redraw_scene>> {
+        let mut state = self.borrow_mut();
+        let target = crate::shared::window::WindowRef::downgrade(window);
+        state.redraw_scenes.retain(|s| s.w.strong_count() > 0);
+        let pos = state
+            .redraw_scenes
+            .iter()
+            .position(|s| s.w.ptr_eq(&target))?;
+        Some(state.redraw_scenes.remove(pos))
     }
     fn restore_redraw_scene(&self, scene: Box<crate::shared::redraw::redraw_scene>) {
+        const MAX_CACHED_SCENES: usize = 16;
         let mut state = self.borrow_mut();
-        if state.redraw_scene.is_none() {
-            state.redraw_scene = Some(scene);
+        state
+            .redraw_scenes
+            .retain(|s| s.w.strong_count() > 0 && !s.w.ptr_eq(&scene.w));
+        if state.redraw_scenes.len() >= MAX_CACHED_SCENES {
+            state.redraw_scenes.remove(0);
         }
+        state.redraw_scenes.push(scene);
     }
     fn borrow_control_mut(&self) -> Option<std::cell::RefMut<'_, control_state>> {
         std::cell::RefMut::filter_map(self.borrow_mut(), |state| {

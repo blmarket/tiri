@@ -400,8 +400,20 @@ pub fn grid_compare(ga: &grid, gb: &grid) -> i32 {
     0
 }
 
+fn grid_recycle_line(line: &mut grid_line) {
+    line.celldata.clear_keep_capacity();
+    line.extddata.clear();
+    line.cellused = 0;
+    line.cellsize = 0;
+    line.extdsize = 0;
+    line.time = 0;
+    line.osc133_data = Default::default();
+    line.flags = 0;
+}
 fn grid_trim_history(gd: &mut grid, ny: u_int) {
-    grid_free_lines(gd, 0, ny);
+    for row in 0..ny as usize {
+        grid_recycle_line(&mut gd.linedata[row]);
+    }
     let live = gd.hsize.wrapping_add(gd.sy) as usize;
     gd.linedata[..live].rotate_left(ny as usize);
 }
@@ -488,7 +500,7 @@ fn grid_expand_line(gd: &mut grid, py: u_int, mut width: u_int, bg: u_int) {
     line.cellsize = width as u_short;
 }
 pub fn grid_empty_line(gd: &mut grid, py: u_int, bg: u_int) {
-    gd.linedata[py as usize] = grid_line::default();
+    grid_recycle_line(&mut gd.linedata[py as usize]);
     if bg != 8 && bg != 9 {
         grid_expand_line(gd, py, gd.sx, bg);
     }
@@ -1061,6 +1073,38 @@ fn grid_reflow_join(
             lines = lines.wrapping_add(1);
             continue;
         }
+        // Fast path for non-extended lines: every cell is 1 column wide and
+        // stored inline in `celldata`, so we can bulk-copy the slice directly.
+        if line.flags as i32 & GRID_LINE_EXTENDED == 0
+            && target.linedata[to as usize].flags as i32 & GRID_LINE_EXTENDED == 0
+        {
+            let avail = sx.saturating_sub(width);
+            if avail == 0 {
+                break;
+            }
+            let take = avail.min(line.cellused as u_int);
+            let dst = &mut target.linedata[to as usize];
+            if (at as usize) == dst.celldata.len() {
+                dst.celldata.extend_from_slice(&line.celldata[..take as usize]);
+            } else {
+                let need = at.wrapping_add(take) as usize;
+                if dst.celldata.len() < need {
+                    dst.celldata.resize_with(need, || grid_cleared_entry);
+                }
+                dst.celldata[at as usize..need].copy_from_slice(&line.celldata[..take as usize]);
+            }
+            at = at.wrapping_add(take);
+            dst.cellused = dst.cellused.max(at as u_short);
+            dst.cellsize = dst.cellsize.max(at as u_short);
+            width = width.wrapping_add(take);
+            from = Some(row);
+            want = take;
+            lines = lines.wrapping_add(1);
+            if !wrapped || want != line.cellused as u_int || width == sx {
+                break;
+            }
+            continue;
+        }
         grid_get_cell1(line, 0, &mut cell);
         if width.wrapping_add(cell.data.width as u_int) > sx {
             break;
@@ -1132,27 +1176,45 @@ fn grid_reflow_split(target: &mut grid, gd: &mut grid, sx: u_int, yy: u_int, at:
     let first = grid_reflow_add(target, lines);
     let mut row = first.wrapping_add(1);
     let mut width: u_int = 0;
-    let mut column: u_int = 0;
-    for index in at..used {
-        grid_get_cell1(source, index, &mut cell);
-        if width.wrapping_add(cell.data.width as u_int) > sx {
-            target.linedata[row as usize].flags |= GRID_LINE_WRAPPED as u_short;
-            row = row.wrapping_add(1);
-            width = 0;
-            column = 0;
+    if flags & GRID_LINE_EXTENDED == 0 {
+        let mut offset = at as usize;
+        let end = used as usize;
+        let step = sx as usize;
+        while offset < end {
+            let chunk_end = (offset + step).min(end);
+            let chunk_len = (chunk_end - offset) as u_int;
+            let dst = &mut target.linedata[row as usize];
+            dst.celldata.extend_from_slice(&source.celldata[offset..chunk_end]);
+            dst.cellused = chunk_len as u_short;
+            dst.cellsize = chunk_len as u_short;
+            width = chunk_len;
+            offset = chunk_end;
+            if offset < end {
+                dst.flags |= GRID_LINE_WRAPPED as u_short;
+                row = row.wrapping_add(1);
+            }
         }
-        width = width.wrapping_add(cell.data.width as u_int);
-        grid_set_cell(target, column, row, &cell);
-        column = column.wrapping_add(1);
+    } else {
+        let mut column: u_int = 0;
+        for index in at..used {
+            grid_get_cell1(source, index, &mut cell);
+            if width.wrapping_add(cell.data.width as u_int) > sx {
+                target.linedata[row as usize].flags |= GRID_LINE_WRAPPED as u_short;
+                row = row.wrapping_add(1);
+                width = 0;
+                column = 0;
+            }
+            width = width.wrapping_add(cell.data.width as u_int);
+            grid_set_cell(target, column, row, &cell);
+            column = column.wrapping_add(1);
+        }
     }
     if flags & GRID_LINE_WRAPPED != 0 {
         target.linedata[row as usize].flags |= GRID_LINE_WRAPPED as u_short;
     }
     source.cellused = at as u_short;
     source.cellsize = source.cellused;
-    source
-        .celldata
-        .resize_with(source.cellsize as usize, grid_cell_entry::default);
+    source.celldata.truncate(source.cellsize as usize);
     source.flags |= GRID_LINE_WRAPPED as u_short;
     target.linedata[first as usize] = std::mem::take(source);
     grid_reflow_dead(source);
@@ -1165,6 +1227,9 @@ fn grid_reflow_split(target: &mut grid, gd: &mut grid, sx: u_int, yy: u_int, at:
 }
 pub fn grid_reflow(gd: &mut grid, sx: u_int) {
     let mut target = grid_create(gd.sx, 0, 0);
+    target
+        .linedata
+        .reserve(gd.hsize.wrapping_add(gd.sy) as usize);
     let mut cell = grid_cell::default();
     for row in 0..gd.hsize.wrapping_add(gd.sy) {
         let line = &mut gd.linedata[row as usize];
