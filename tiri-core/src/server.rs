@@ -45,8 +45,14 @@ use crate::window::windows;
 use crate::window_pane::WindowPane as _;
 use std::time::{Duration, SystemTime};
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr};
 use std::io;
+
+pub struct ServerConfig<'a> {
+    pub default_bindings: &'a [&'a CStr],
+    pub config_files: Vec<CString>,
+    pub report_missing_config: bool,
+}
 
 fn server_clear_messages() {
     message_log.with_borrow_mut(message_list::clear);
@@ -57,7 +63,6 @@ use crate::shared::abi::__mode_t;
 use crate::shared::abi::{pid_t, time_t, u_int, uint64_t};
 use crate::shared::client::{CLIENT_DEFAULTSOCKET, CLIENT_NOFORK};
 use crate::shared::errno::ErrorText;
-use crate::shared::event::Timer;
 use crate::shared::pane::window_pane;
 use crate::shared::posix_io::{S_IRWXU, WAIT_ANY, WNOHANG};
 use crate::shared::process::tmuxproc;
@@ -79,12 +84,10 @@ thread_local! {
         std::cell::RefCell::new(refbox::Weak::new())
     };
     static SERVER_FD: std::cell::RefCell<Option<UnixListener>> = const { std::cell::RefCell::new(None) };
-    static SERVER_CLIENT_FLAGS: std::cell::Cell<uint64_t> = const { std::cell::Cell::new(0) };
     static SERVER_EXIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SERVER_ACCEPT_TASK: std::cell::RefCell<Option<tiri_rt::Task>> = const {
         std::cell::RefCell::new(None)
     };
-    static SERVER_EV_TIDY: std::cell::RefCell<Option<Timer>> = const { std::cell::RefCell::new(None) };
     static message_next: std::cell::Cell<u_int> = const { std::cell::Cell::new(0) };
     pub static message_log: std::cell::RefCell<message_list> = const {
         std::cell::RefCell::new(message_list::new())
@@ -175,8 +178,7 @@ pub(crate) fn server_create_listener(flags: uint64_t) -> Result<UnixListener, CS
         CString::new(message).expect("C strings contain no interior NUL")
     })
 }
-fn server_tidy_event() {
-    let tv = Duration::from_secs(3600);
+fn server_tidy() {
     let t: uint64_t = get_timer();
     format_tidy_jobs();
     trim_heap();
@@ -185,12 +187,12 @@ fn server_tidy_event() {
         "server_tidy_event",
         get_timer().wrapping_sub(t) as ::core::ffi::c_ulonglong
     ));
-    SERVER_EV_TIDY.set(Some(Timer::new(tv, server_tidy_event).expect("arm timer")));
 }
 pub fn server_start(
-    mut flags: uint64_t,
+    flags: uint64_t,
     lockfd: Option<OwnedFd>,
     lockfile: Option<CString>,
+    config: ServerConfig<'_>,
 ) -> OwnedFd {
     let mut fd = None;
     let mut cause: Option<CString> = None;
@@ -204,15 +206,15 @@ pub fn server_start(
         }
         fd = Some(socket);
     }
-    SERVER_CLIENT_FLAGS.set(flags);
     let runtime = tiri_rt::Runtime::new().expect("tiri-rt initialization");
-    let mut process_owner = proc_start(c"server");
+    let process_owner = proc_start(c"server");
     SERVER_PROC.set(process_owner.downgrade());
-    proc_set_signals(&server_proc(), Some(Box::new(server_signal)));
+    proc_set_signals(&server_proc(), Some(Box::new(move |sig| server_signal(sig, flags))));
     set_signal_mask(&oldset);
+    crate::cfg::configure(config.config_files, config.report_missing_config);
     input_key_build();
     utf8_update_width_cache();
-    initialize_bindings();
+    initialize_bindings(config.default_bindings);
     control_build_events();
     hooks_build_events();
     server_clear_messages();
@@ -269,11 +271,24 @@ pub fn server_start(
         }
     }
     drop(c);
-    SERVER_EV_TIDY.set(Some(Timer::new(tv, server_tidy_event).expect("arm timer")));
+    let tidy_task = crate::reactor::task_start(move || {
+        Ok(async move {
+            loop {
+                let now = std::time::Instant::now();
+                let deadline = now.checked_add(tv).unwrap_or(now);
+                if tiri_rt::Sleep::new(deadline).await.is_err() {
+                    break;
+                }
+                server_tidy();
+            }
+        })
+    })
+    .expect("start tidy task");
     server_acl_init();
     server_add_accept(0 as ::core::ffi::c_int);
     let mut loop_callback = || server_loop() == 0;
     proc_loop(&server_proc(), runtime, Some(&mut loop_callback));
+    drop(tidy_task);
     crate::plugin::shutdown();
     drop(process_status_task);
     crate::reactor::cancel_background_timers();
@@ -444,7 +459,7 @@ pub fn server_add_accept(mut timeout: ::core::ffi::c_int) {
         }
     });
 }
-fn server_signal(sig: ProcessSignal) {
+fn server_signal(sig: ProcessSignal, flags: uint64_t) {
     log_debug(format_args!(
         "{}: {}",
         "server_signal",
@@ -460,7 +475,7 @@ fn server_signal(sig: ProcessSignal) {
         }
         ProcessSignal::User1 => {
             drop(SERVER_ACCEPT_TASK.take());
-            if let Ok(listener) = server_create_listener(SERVER_CLIENT_FLAGS.get()) {
+            if let Ok(listener) = server_create_listener(flags) {
                 SERVER_FD.set(Some(listener));
                 server_update_socket();
             }

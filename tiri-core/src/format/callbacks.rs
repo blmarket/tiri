@@ -4,7 +4,7 @@ use crate::window::Window as _;
 use crate::window_pane::WindowPane as _;
 use super::{
     FORMAT_TYPE_PANE, FORMAT_TYPE_SESSION, FORMAT_TYPE_WINDOW, RB_INF, RB_NEGINF,
-    WINDOW_SIZE_MANUAL, WINLINK_ACTIVITY, WINLINK_BELL, WINLINK_SILENCE, configuration_files,
+    WINDOW_SIZE_MANUAL, WINLINK_ACTIVITY, WINLINK_BELL, WINLINK_SILENCE, with_configuration_files,
     format_tree, getversion, marked_pane, mouse_pane, paste_buffer_created, paste_buffer_data,
     paste_buffer_name, paste_make_sample_cstring, server_check_marked, session_groups, sessions,
     socket_path_cstr, start_time, status_get_range, time_t, u_int, window_buffer_mode,
@@ -608,12 +608,14 @@ fn format_cb_client_theme(ft: &mut format_tree) -> Option<CString> {
 }
 fn format_cb_config_files(_ft: &mut format_tree) -> Option<CString> {
     let mut paths = Vec::<u8>::new();
-    for (index, path) in configuration_files().iter().enumerate() {
-        if index != 0 {
-            paths.push(b',');
+    with_configuration_files(|files| {
+        for (index, path) in files.iter().enumerate() {
+            if index != 0 {
+                paths.push(b',');
+            }
+            paths.extend_from_slice(path.as_bytes());
         }
-        paths.extend_from_slice(path.as_bytes());
-    }
+    });
     Some(CString::new(paths).expect("callback bytes contain no NUL"))
 }
 fn format_cb_cursor_flag(ft: &mut format_tree) -> Option<CString> {

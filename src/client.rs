@@ -33,7 +33,7 @@ use tiri_core::proc::{
     proc_set_signals, proc_start, read_plain,
 };
 use tiri_core::refbox;
-use tiri_core::server::server_start;
+use tiri_core::server::{ServerConfig, server_start};
 use tiri_core::shared::abi::{cc_t, pid_t, size_t, ssize_t, tcflag_t, uint32_t, uint64_t};
 use tiri_core::shared::client::{
     CLIENT_CONTROL, CLIENT_CONTROL_WAITEXIT, CLIENT_CONTROLCONTROL, CLIENT_EXIT_DETACHED,
@@ -172,7 +172,11 @@ fn client_get_lock(lockfile: &CStr) -> ClientLock {
     ClientLock::Acquired(lock)
 }
 
-fn client_connect(path: &CStr, flags: uint64_t) -> io::Result<OwnedFd> {
+fn client_connect(
+    path: &CStr,
+    flags: uint64_t,
+    server_config: ServerConfig<'_>,
+) -> io::Result<OwnedFd> {
     let connect_path = OsStr::from_bytes(path.to_bytes());
     if connect_path.as_bytes().len() >= 108 {
         return Err(io::Error::from_raw_os_error(ENAMETOOLONG));
@@ -223,7 +227,7 @@ fn client_connect(path: &CStr, flags: uint64_t) -> io::Result<OwnedFd> {
                     }
                 }
             }
-            let fd = server_start(flags, lockfd, lockfile);
+            let fd = server_start(flags, lockfd, lockfile, server_config);
             setblocking(fd.as_fd(), 0);
             return Ok(fd);
         }
@@ -235,6 +239,7 @@ pub(crate) fn client_main(
     shell_command: Option<CString>,
     mut flags: uint64_t,
     feat: ::core::ffi::c_int,
+    server_config: ServerConfig<'_>,
 ) -> ::core::ffi::c_int {
     let mut tio = tiri_sys::empty_terminal_attributes();
     let mut saved_tio = tiri_sys::empty_terminal_attributes();
@@ -269,9 +274,9 @@ pub(crate) fn client_main(
         #[cfg(not(target_os = "linux"))]
         let activated = false;
         let connection = if activated {
-            Ok(server_start(flags, None, None))
+            Ok(server_start(flags, None, None, server_config))
         } else {
-            client_connect(&socket_path_cstr(), client_flags)
+            client_connect(&socket_path_cstr(), client_flags, server_config)
         };
         let fd = match connection {
             Ok(fd) => fd,

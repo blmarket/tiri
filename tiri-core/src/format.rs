@@ -1,4 +1,4 @@
-use crate::cfg::cfg_files as configuration_files;
+use crate::cfg::with_cfg_files as with_configuration_files;
 use crate::actions::mouse_pane;
 use crate::arguments::args_escape_cstring;
 use crate::compat::strtonum::strtonum;

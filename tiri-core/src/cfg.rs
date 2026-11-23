@@ -17,71 +17,74 @@ use crate::window::Window as _;
 use crate::window_copy::{window_copy_add, window_view_mode};
 use crate::window_pane::WindowPane as _;
 use crate::winlink::winlink_window;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
-use std::sync::{Mutex, OnceLock};
 
-thread_local! {
-    static CFG_CLIENT: std::cell::Cell<ClientWeak> = const { std::cell::Cell::new(std::rc::Weak::new()) };
-    static CFG_FINISHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static CFG_QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static CFG_WAITER: std::cell::RefCell<Option<crate::tiri_rt::oneshot::Sender<()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-static CFG_CAUSES: Mutex<VecDeque<CString>> = Mutex::new(VecDeque::new());
-static CFG_FILES: OnceLock<Vec<CString>> = OnceLock::new();
-
-pub fn cfg_set_files(files: Vec<CString>) {
-    assert!(
-        CFG_FILES.set(files).is_ok(),
-        "configuration paths initialized twice"
-    );
+struct ConfigState {
+    client: ClientWeak,
+    finished: bool,
+    quiet: bool,
+    causes: VecDeque<CString>,
+    files: Vec<CString>,
 }
 
-pub fn cfg_files() -> &'static [CString] {
-    CFG_FILES.get().map_or(&[], Vec::as_slice)
-}
-
-pub fn cfg_report_missing() {
-    CFG_QUIET.set(false);
-}
-
-pub fn cfg_finished() -> bool {
-    CFG_FINISHED.get()
-}
-
-pub fn cfg_client() -> Option<ClientRef> {
-    let observer = CFG_CLIENT.take();
-    let client = observer.upgrade();
-    CFG_CLIENT.set(observer);
-    client
-}
-
-pub fn cfg_forget_client(client: &ClientRef) {
-    let observer = CFG_CLIENT.take();
-    if !observer.ptr_eq(&std::rc::Rc::downgrade(client)) {
-        CFG_CLIENT.set(observer);
-    }
-}
-
-async fn cfg_client_wait() {
-    if !cfg_finished() {
-        let (done, receiver) = crate::tiri_rt::oneshot::channel();
-        drop(CFG_WAITER.replace(Some(done)));
-        if receiver.await.is_none() {
-            std::future::pending::<()>().await;
+impl ConfigState {
+    const fn new() -> Self {
+        Self {
+            client: std::rc::Weak::new(),
+            finished: false,
+            quiet: true,
+            causes: VecDeque::new(),
+            files: Vec::new(),
         }
     }
 }
 
-fn cfg_done() {
+thread_local! {
+    static CFG: RefCell<ConfigState> = const { RefCell::new(ConfigState::new()) };
+}
+
+pub(crate) fn configure(files: Vec<CString>, report_missing: bool) {
+    CFG.with_borrow_mut(|cfg| {
+        cfg.files = files;
+        cfg.quiet = !report_missing;
+    });
+}
+
+pub fn with_cfg_files<R>(f: impl FnOnce(&[CString]) -> R) -> R {
+    CFG.with_borrow(|cfg| f(&cfg.files))
+}
+
+pub fn cfg_finished() -> bool {
+    CFG.with_borrow(|cfg| cfg.finished)
+}
+
+pub fn cfg_client() -> Option<ClientRef> {
+    CFG.with_borrow(|cfg| cfg.client.upgrade())
+}
+
+pub fn cfg_forget_client(client: &ClientRef) {
+    CFG.with_borrow_mut(|cfg| {
+        if cfg.client.ptr_eq(&std::rc::Rc::downgrade(client)) {
+            cfg.client = std::rc::Weak::new();
+        }
+    });
+}
+
+async fn cfg_client_wait(receiver: crate::tiri_rt::oneshot::Receiver<()>) {
+    if !cfg_finished() && receiver.await.is_none() {
+        std::future::pending::<()>().await;
+    }
+}
+
+fn cfg_done(waiter: Option<crate::tiri_rt::oneshot::Sender<()>>) {
     if cfg_finished() {
         return;
     }
-    CFG_FINISHED.set(true);
+    CFG.with_borrow_mut(|cfg| cfg.finished = true);
     cfg_show_causes(None);
-    let waiter = CFG_WAITER.take();
     if let Some(waiter) = waiter {
         let _ = waiter.send(());
     }
@@ -90,20 +93,25 @@ fn cfg_done() {
 
 pub fn start_cfg() {
     let registry_c_owner = ClientRegistry::first();
-    CFG_CLIENT.set(
-        registry_c_owner
+    let (flags, files) = CFG.with_borrow_mut(|cfg| {
+        cfg.client = registry_c_owner
             .as_ref()
-            .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
-    );
-    if let Some(owner) = registry_c_owner.as_ref() {
-        enqueue(Some(owner), cfg_client_wait());
-    }
-    let flags = if CFG_QUIET.get() { PARSE_QUIET } else { 0 };
-    for path in cfg_files() {
+            .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade);
+        let flags = if cfg.quiet { PARSE_QUIET } else { 0 };
+        (flags, cfg.files.clone())
+    });
+    let waiter = if let Some(owner) = registry_c_owner.as_ref() {
+        let (done, receiver) = crate::tiri_rt::oneshot::channel();
+        enqueue(Some(owner), cfg_client_wait(receiver));
+        Some(done)
+    } else {
+        None
+    };
+    for path in &files {
         load_cfg(path, registry_c_owner.as_ref(), flags);
     }
-    enqueue(None, async {
-        cfg_done();
+    enqueue(None, async move {
+        cfg_done(waiter);
     });
 }
 
@@ -151,12 +159,12 @@ pub fn load_cfg(
 
 pub fn cfg_add_cause(write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>) {
     let msg = format_message_with(write);
-    CFG_CAUSES.lock().unwrap().push_back(msg);
+    CFG.with_borrow_mut(|cfg| cfg.causes.push_back(msg));
 }
 
 fn cfg_drain_causes(mut deliver: impl FnMut(&CStr)) {
     loop {
-        let cause = CFG_CAUSES.lock().unwrap().pop_front();
+        let cause = CFG.with_borrow_mut(|cfg| cfg.causes.pop_front());
         let Some(cause) = cause else { break };
         deliver(&cause);
     }
@@ -178,7 +186,7 @@ pub fn cfg_print_causes(c: Option<&ClientRef>) {
 pub fn cfg_show_causes(s_owner: Option<&SessionRef>) {
     let mut s = s_owner.cloned();
     let c = ClientRegistry::first();
-    if CFG_CAUSES.lock().unwrap().is_empty() {
+    if CFG.with_borrow(|cfg| cfg.causes.is_empty()) {
         return;
     }
     if let Some(client) = c
@@ -217,13 +225,12 @@ pub fn cfg_show_causes(s_owner: Option<&SessionRef>) {
 
 #[cfg(test)]
 mod cfg_wait_tests {
-    use super::{
-        cfg_client_wait, cfg_done, cfg_finished, enqueue, ClientRef, CFG_FINISHED, CFG_WAITER,
-    };
+    use super::{cfg_client_wait, cfg_done, cfg_finished, enqueue, ClientRef, CFG};
     use crate::options::{options_table, OptionsScope};
     use crate::server_client::queue_test_clients;
     use crate::server_client::Client as _;
     use crate::shared::client::CLIENT_DEAD;
+    use crate::tiri_rt::oneshot;
     use std::cell::Cell;
     use std::rc::{Rc, Weak};
 
@@ -235,13 +242,8 @@ mod cfg_wait_tests {
                 .find(|entry| entry.name == Some(c"history-file"))
                 .unwrap();
             OptionsScope::GlobalServer.reset_default(entry);
-            CFG_FINISHED.set(false);
+            CFG.with_borrow_mut(|cfg| cfg.finished = false);
             Self
-        }
-    }
-    impl Drop for Options {
-        fn drop(&mut self) {
-            drop(CFG_WAITER.take());
         }
     }
 
@@ -256,19 +258,20 @@ mod cfg_wait_tests {
         owner: &ClientRef,
         ran: &Rc<Cell<bool>>,
         released: &Rc<Cell<bool>>,
-    ) -> Weak<()> {
+    ) -> (Weak<()>, oneshot::Sender<()>) {
         let guard = Rc::new(());
         let head = Rc::downgrade(&guard);
+        let (done, receiver) = oneshot::channel();
         enqueue(Some(owner), async move {
             let _guard = guard;
-            cfg_client_wait().await;
+            cfg_client_wait(receiver).await;
         });
         let (ran, capture) = (ran.clone(), SetOnDrop(released.clone()));
         enqueue(Some(owner), async move {
             let _capture = &capture;
             ran.set(true);
         });
-        head
+        (head, done)
     }
 
     #[test]
@@ -277,14 +280,13 @@ mod cfg_wait_tests {
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
-        let head = startup_queue(&owner, &ran, &released);
+        let (head, waiter) = startup_queue(&owner, &ran, &released);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
-        assert!(CFG_WAITER.with_borrow(|waiter| waiter.as_ref().is_some_and(|w| !w.is_closed())));
+        assert!(!waiter.is_closed());
         assert!(!ran.get());
 
-        cfg_done();
+        cfg_done(Some(waiter));
         assert!(cfg_finished());
-        assert!(CFG_WAITER.with_borrow(Option::is_none));
         assert!(!ran.get());
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(head.upgrade().is_none());
@@ -295,13 +297,13 @@ mod cfg_wait_tests {
     fn the_startup_client_does_not_wait_for_a_finished_config() {
         let mut runtime = crate::reactor::TestRuntime::new().unwrap();
         let _options = Options::new();
-        CFG_FINISHED.set(true);
+        CFG.with_borrow_mut(|cfg| cfg.finished = true);
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
-        startup_queue(&owner, &ran, &released);
+        let (_head, waiter) = startup_queue(&owner, &ran, &released);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         assert!(ran.get());
-        assert!(CFG_WAITER.with_borrow(Option::is_none));
+        assert!(waiter.is_closed());
     }
 
     #[test]
@@ -310,7 +312,7 @@ mod cfg_wait_tests {
         let _options = Options::new();
         let owner = queue_test_clients::with_queue();
         let (ran, released) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
-        let head = startup_queue(&owner, &ran, &released);
+        let (head, waiter) = startup_queue(&owner, &ran, &released);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
         owner.update_flags(CLIENT_DEAD as u64, 0);
         runtime.poll(Some(std::time::Duration::ZERO)).unwrap();
@@ -320,10 +322,9 @@ mod cfg_wait_tests {
         assert!(client.upgrade().is_none());
         assert!(head.upgrade().is_none());
         assert!(released.get());
-        assert!(CFG_WAITER.with_borrow(|waiter| waiter.as_ref().is_some_and(|w| w.is_closed())));
+        assert!(waiter.is_closed());
 
-        cfg_done();
-        assert!(CFG_WAITER.with_borrow(Option::is_none));
+        cfg_done(Some(waiter));
         assert!(!ran.get());
     }
 }
