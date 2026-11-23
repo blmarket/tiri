@@ -204,6 +204,17 @@ pub fn key_bindings_has_repeat(bindings: &[&key_binding]) -> bool {
     bindings.iter().any(|bd| bd.flags & KEY_BINDING_REPEAT != 0)
 }
 
+static DEFAULT_BINDINGS: std::sync::OnceLock<&'static [&'static CStr]> =
+    std::sync::OnceLock::new();
+
+pub fn set_default_bindings(defaults: &'static [&'static CStr]) {
+    let registered = DEFAULT_BINDINGS.get_or_init(|| defaults);
+    assert!(
+        std::ptr::eq(*registered, defaults),
+        "default bindings already registered"
+    );
+}
+
 fn key_bindings_init_done() {
     for owner in key_tables::snapshot() {
         let mut table = owner.borrow_mut();
@@ -220,7 +231,8 @@ fn key_bindings_init_done() {
     }
 }
 
-pub fn key_bindings_init(defaults: &[&CStr]) {
+pub fn key_bindings_init() {
+    let defaults = DEFAULT_BINDINGS.get().copied().unwrap_or(&[]);
     for command in defaults {
         let commands = crate::actions::sources::compile(command).unwrap_or_else(|error| {
             log_debug(format_args!("{}", log_cstr(&error)));

@@ -1,5 +1,4 @@
 use crate::client::client_main;
-use crate::default_keys::DEFAULT_BINDINGS;
 use crate::getopt::Getopt;
 use std::ffi::{CStr, CString, OsStr};
 use std::fmt;
@@ -8,6 +7,9 @@ use std::io::{self, Write as _};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use tiri_core::cfg::{
+    cfg_report_missing as report_missing_configuration, cfg_set_files as set_configuration_files,
+};
 use tiri_core::compat::getprogname::getprogname;
 use tiri_core::environ::{
     environ_create, environ_find, environ_put, environ_set, process_environment,
@@ -20,7 +22,6 @@ use tiri_core::options::{
     OPTIONS_TABLE_SERVER, OPTIONS_TABLE_SESSION, OPTIONS_TABLE_WINDOW, OptionsScope,
     options_set_number, options_set_string,
 };
-use tiri_core::server::ServerConfig;
 use tiri_core::shared::abi::{uid_t, uint64_t};
 use tiri_core::shared::client::{
     CLIENT_CONTROL, CLIENT_CONTROLCONTROL, CLIENT_DEFAULTSOCKET, CLIENT_LOGIN, CLIENT_NOFORK,
@@ -280,7 +281,6 @@ fn run_args(args: &[CString]) -> ::core::ffi::c_int {
         });
     }
     let mut config_paths = expand_paths(TMUX_CONF, true);
-    let mut report_missing_config = false;
     let mut getopt = Getopt::new(args, b"2c:CDdf:hlL:NqS:T:uUvV");
     for opt in getopt.by_ref() {
         let opt = match opt {
@@ -316,7 +316,7 @@ fn run_args(args: &[CString]) -> ::core::ffi::c_int {
                     config_paths.clear();
                 }
                 config_paths.push(optarg().to_owned());
-                report_missing_config = true;
+                report_missing_configuration();
             }
             b'h' => {
                 usage(0);
@@ -353,11 +353,7 @@ fn run_args(args: &[CString]) -> ::core::ffi::c_int {
             }
         }
     }
-    let server_config = ServerConfig {
-        default_bindings: &DEFAULT_BINDINGS,
-        config_files: config_paths,
-        report_missing_config,
-    };
+    set_configuration_files(config_paths);
     let command_argv = getopt.remaining().to_vec();
     if shell_command.is_some() && !command_argv.is_empty() {
         usage(1);
@@ -438,13 +434,7 @@ fn run_args(args: &[CString]) -> ::core::ffi::c_int {
         flags |= CLIENT_DEFAULTSOCKET as uint64_t;
     }
     set_socket_path(path.expect("socket path was selected"));
-    std::process::exit(client_main(
-        &command_argv,
-        shell_command,
-        flags,
-        feat,
-        server_config,
-    ));
+    std::process::exit(client_main(&command_argv, shell_command, flags, feat));
 }
 
 pub fn run() -> ! {
