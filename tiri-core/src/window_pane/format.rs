@@ -260,7 +260,7 @@ fn format_cb_program_status(ft: &mut format_tree, key: &CStr) -> Option<CString>
             |status| match status.state() {
                 tiri_vt::ProgramState::Idle => "💤",
                 tiri_vt::ProgramState::Working => "🔄",
-                tiri_vt::ProgramState::Done => "✅",
+                tiri_vt::ProgramState::Done => "👍",
                 tiri_vt::ProgramState::Blocked => "✋",
                 tiri_vt::ProgramState::Error => "❌",
             },
