@@ -146,7 +146,7 @@ fn classify(pane: &window_pane, foreground: Option<libc::pid_t>) -> &'static str
         return "📡";
     }
     if pane.base.saved_grid.is_some() {
-        return "🪟";
+        return "💻";
     }
     if [
         c"sh", c"bash", c"zsh", c"fish", c"dash", c"ash", c"ksh", c"mksh", c"csh", c"tcsh",
