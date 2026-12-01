@@ -23,7 +23,7 @@ use tiri_core::file::{
     file_read_cancel, file_read_open, file_write_close, file_write_data, file_write_left,
     file_write_open,
 };
-use tiri_core::libc::{
+use libc::{
     self, CREAD, CS8, EAGAIN, ECHILD, ECONNREFUSED, ENAMETOOLONG, ENOENT, HUPCL, IXANY, LOCK_EX,
     LOCK_NB, TCSAFLUSH,
 };
@@ -32,7 +32,6 @@ use tiri_core::proc::{
     bytes_of, imsg_string, proc_add_peer, proc_clear_signals, proc_exit, proc_loop, proc_send,
     proc_set_signals, proc_start, read_plain,
 };
-use tiri_core::refbox;
 use tiri_core::server::server_start;
 use tiri_core::shared::abi::{cc_t, pid_t, size_t, ssize_t, tcflag_t, uint32_t, uint64_t};
 use tiri_core::shared::client::{
@@ -47,8 +46,7 @@ use tiri_core::shared::posix_io::{STDERR_FILENO, WAIT_ANY, WNOHANG};
 use tiri_core::shared::posix_terminal::{ICRNL, ONLCR, OPOST, TCSANOW, VMIN, VTIME};
 use tiri_core::shared::process::{PeerMessage, tmuxpeer, tmuxproc};
 use tiri_core::shared::signal::{ProcessSignal, SIGHUP, SIGTSTP};
-use tiri_core::tiri_rt;
-use tiri_core::tiri_sys::{
+use tiri_sys::{
     self, Program, SignalDisposition, copy_speeds, exec, make_raw, send_signal,
     set_signal_disposition, set_terminal_attributes, signal_description, system,
     terminal_attributes, wait_child,

@@ -15,7 +15,7 @@ use tiri_core::environ::{
     environ_create, environ_find, environ_put, environ_set, process_environment,
 };
 use tiri_core::format::bytes::write_cstr;
-use tiri_core::libc::{self, LC_CTYPE, LC_TIME};
+use libc::{self, LC_CTYPE, LC_TIME};
 use tiri_core::log::{log_add_level, log_cstr, log_debug};
 use tiri_core::options::options_table;
 use tiri_core::options::{
@@ -31,7 +31,7 @@ use tiri_core::shared::environment::environ_entry;
 use tiri_core::shared::errno::ErrorText;
 use tiri_core::shared::key::{MODEKEY_EMACS, MODEKEY_VI};
 use tiri_core::text::search::contains;
-use tiri_core::tiri_sys::{self, locale_codeset, reset_timezone, set_locale};
+use tiri_sys::{self, locale_codeset, reset_timezone, set_locale};
 use tiri_core::tmux::{
     checkshell, env_cstring, find_home_cstr, getversion, global_environ, global_environ_mut,
     replace_global_environ, set_socket_path,

@@ -54,7 +54,7 @@ async fn cmd_respawn_window_exec(
         format: None,
         target_session: std::rc::Weak::new(),
         s: std::rc::Weak::new(),
-        wl: tiri_core::refbox::Weak::new(),
+        wl: refbox::Weak::new(),
         tc: std::rc::Weak::new(),
         wp0: std::rc::Weak::new(),
         name: None,
@@ -68,7 +68,7 @@ async fn cmd_respawn_window_exec(
     let tc_owner = target_client.upgrade();
     let mut _tc: Option<ClientRef> = tc_owner.clone();
     let mut s: Option<SessionRef> = target.session_handle();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     sc.format = Some(invocation::format(self_0, cmd_ctx, execution_client));
     sc.target_session = target.s.clone();
     sc.s = std::rc::Rc::downgrade(s.as_ref().expect("live session"));

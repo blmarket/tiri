@@ -79,7 +79,7 @@ async fn cmd_list_commands(
         ft,
         None,
         None,
-        (tiri_core::refbox::Weak::new()).clone(),
+        (refbox::Weak::new()).clone(),
         None,
     );
     if let Some(command) = args_string(args, 0 as u_int) {

@@ -100,7 +100,7 @@ async fn cmd_list_clients_exec(
                 ft,
                 Some(c),
                 None,
-                (tiri_core::refbox::Weak::new()).clone(),
+                (refbox::Weak::new()).clone(),
                 None,
             );
             if filter.is_none_or(|filter| format_true(&format_expand_cstring(ft, filter))) {

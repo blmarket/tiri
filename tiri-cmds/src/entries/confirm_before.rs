@@ -17,7 +17,7 @@ use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::prompt::{PROMPT_CLOSE, PROMPT_SINGLE, PROMPT_TYPE_COMMAND};
 use tiri_core::shared::status::status_prompt_input_cb;
 use tiri_core::status::status_prompt_set;
-use tiri_core::tiri_rt::oneshot;
+use tiri_rt::oneshot;
 
 pub static cmd_confirm_before_entry: cmd_entry = {
     cmd_entry {

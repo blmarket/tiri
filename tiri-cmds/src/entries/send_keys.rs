@@ -27,7 +27,7 @@ use tiri_core::shared::limits::UINT_MAX;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::utf8::UTF8_DONE;
 use tiri_core::shared::window::{window_mode_entry, winlink};
-use tiri_core::text::action_helpers::mouse_pane as cmd_mouse_pane;
+use tiri_core::actions::mouse_pane as cmd_mouse_pane;
 use tiri_core::text::numbers::strtol_prefix;
 use tiri_core::text::utf8::{utf8_from_data, utf8_fromcstr_vec};
 use tiri_core::window::WindowPane;
@@ -113,7 +113,7 @@ fn cmd_send_keys_inject_key(
 ) -> bool {
     let target = command_target;
     let tc_owner = target_client.upgrade();
-    let wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let wl: refbox::Weak<winlink> = target.winlink_handle();
     let pane = target.pane_handle().expect("key target pane");
     if args_has(args, 'K' as i32 as u_char) != 0 {
         let Some(tc) = tc_owner.as_ref() else {
@@ -129,7 +129,7 @@ fn cmd_send_keys_inject_key(
         }
         return true;
     }
-    let wme: tiri_core::refbox::Weak<window_mode_entry> = pane.mode_entry();
+    let wme: refbox::Weak<window_mode_entry> = pane.mode_entry();
     if !wme.is_alive()
         || wme
             .try_borrow()
@@ -257,10 +257,10 @@ async fn cmd_send_keys_exec(
     let tc_owner = target_client.upgrade();
     let tc: Option<ClientRef> = tc_owner.clone();
     let s: Option<SessionRef> = command_target.session_handle();
-    let wl: tiri_core::refbox::Weak<winlink> = command_target.winlink_handle();
+    let wl: refbox::Weak<winlink> = command_target.winlink_handle();
     let pane = command_target.pane_handle().expect("key target pane");
     let mut event = invocation::event(cmd_ctx);
-    let wme: tiri_core::refbox::Weak<window_mode_entry> = pane.mode_entry();
+    let wme: refbox::Weak<window_mode_entry> = pane.mode_entry();
     let mut tasks = Vec::new();
     let mut np: u_int = 1 as u_int;
     let count: u_int = args_count(args);

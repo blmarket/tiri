@@ -20,7 +20,7 @@ use tiri_core::shared::limits::UINT_MAX;
 use tiri_core::shared::target::best_client as cmd_find_best_client;
 use tiri_core::shared::window::winlink;
 use tiri_core::status::status_message_set;
-use tiri_core::tiri_buffer::SegmentedBuf;
+use tiri_buffer::SegmentedBuf;
 use tiri_core::window_pane::WindowPane as _;
 
 pub const DISPLAY_MESSAGE_TEMPLATE: &std::ffi::CStr =
@@ -71,7 +71,7 @@ async fn cmd_display_message_exec(
     let tc: Option<ClientRef> = tc_owner.clone();
     let c: Option<ClientRef>;
     let s = target.session_handle();
-    let wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let wl: refbox::Weak<winlink> = target.winlink_handle();
     let wp = target.pane_handle();
     let mut cause: Option<CString> = None;
     let mut delay: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);

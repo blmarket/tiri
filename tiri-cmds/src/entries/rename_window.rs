@@ -50,7 +50,7 @@ async fn cmd_rename_window_exec(
 ) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let target = command_target.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let name = invocation::format_single(
         self_0,
         cmd_ctx,

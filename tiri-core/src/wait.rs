@@ -18,12 +18,12 @@ use tiri_buffer::SegmentedBuf;
 
 struct Waiter {
     client: ClientWeak,
-    done: crate::tiri_rt::oneshot::Sender<()>,
+    done: tiri_rt::oneshot::Sender<()>,
 }
 
 impl Waiter {
     fn pair(client: ClientWeak) -> (Self, impl Future<Output = ()> + use<>) {
-        let (done, receiver) = crate::tiri_rt::oneshot::channel();
+        let (done, receiver) = tiri_rt::oneshot::channel();
         let wait = async move {
             if receiver.await.is_none() {
                 std::future::pending::<()>().await;

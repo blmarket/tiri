@@ -7,11 +7,11 @@ use tiri_core::options::{options_table, OptionsScope};
 use tiri_core::options::{OPTIONS_TABLE_SERVER, OPTIONS_TABLE_SESSION, OPTIONS_TABLE_WINDOW};
 use tiri_core::r#proc::proc_start;
 use tiri_core::reactor::shutdown_runtime;
-use tiri_core::refbox::RefBox;
+use refbox::RefBox;
 use tiri_core::server_client::{Client, ClientRegistry};
 use tiri_core::shared::client::ClientRef;
 use tiri_core::shared::process::tmuxproc;
-use tiri_core::tiri_rt::Runtime;
+use tiri_rt::Runtime;
 use tiri_core::tmux::set_socket_path;
 
 pub(crate) struct TestRuntime {

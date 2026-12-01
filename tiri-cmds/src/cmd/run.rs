@@ -22,8 +22,8 @@ use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{__uid_t, uid_t};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::key::{KEYC_NONE, key_code, key_event};
-use tiri_core::tiri_rt::{DepthCountedFuture, DepthExceeded};
-use tiri_core::tiri_sys::{user_id, user_name};
+use tiri_rt::{DepthCountedFuture, DepthExceeded};
+use tiri_sys::{user_id, user_name};
 
 const MAX_COMMAND_DEPTH: u32 = 50;
 
@@ -482,7 +482,7 @@ mod suspend_tests {
     use std::future::Future;
     use std::rc::{Rc, Weak};
     use tiri_core::reactor::running_server_command;
-    use tiri_core::tiri_rt::oneshot::channel;
+    use tiri_rt::oneshot::channel;
 
     type Trace = Rc<RefCell<Vec<&'static str>>>;
 
@@ -654,12 +654,12 @@ mod client_queue_tests {
 
     struct TestWaiter {
         client: ClientWeak,
-        done: tiri_core::tiri_rt::oneshot::Sender<Option<i32>>,
+        done: tiri_rt::oneshot::Sender<Option<i32>>,
     }
 
     impl TestWaiter {
         fn pair(client: ClientWeak) -> (Self, impl std::future::Future<Output = Option<i32>>) {
-            let (done, rx) = tiri_core::tiri_rt::oneshot::channel();
+            let (done, rx) = tiri_rt::oneshot::channel();
             let fut = async move {
                 match rx.await {
                     Some(status) => status,
@@ -712,7 +712,7 @@ mod client_queue_tests {
     fn a_wake_from_another_client_schedules_the_body_after_that_exec_returns() {
         let mut runtime = TestRuntime::new().unwrap();
         let trace: Rc<RefCell<Vec<&'static str>>> = Default::default();
-        let (tx, rx) = tiri_core::tiri_rt::oneshot::channel::<()>();
+        let (tx, rx) = tiri_rt::oneshot::channel::<()>();
         let body = trace.clone();
         let head = spawn_invocation(
             None,

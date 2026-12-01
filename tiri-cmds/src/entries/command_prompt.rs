@@ -28,7 +28,7 @@ use tiri_core::shared::prompt::{
     PROMPT_TYPE_COMMAND, PROMPT_TYPE_INVALID,
 };
 use tiri_core::status::{status_prompt_set, status_prompt_update};
-use tiri_core::text::action_helpers::append_argv as cmd_append_argv;
+use tiri_core::actions::append_argv as cmd_append_argv;
 use tiri_core::window_pane::WindowPane as _;
 
 pub struct cmd_command_prompt_prompt {
@@ -199,7 +199,7 @@ async fn cmd_command_prompt_exec(
     }
     let (prompt, input) = (prompts[0].prompt.clone(), prompts[0].input.clone());
     let (resume, answered) = if wait != 0 {
-        let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
+        let (tx, rx) = tiri_rt::oneshot::channel();
         (Some(tx), Some(rx))
     } else {
         (None, None)
@@ -247,7 +247,7 @@ fn cmd_command_prompt_callback(
     prompts: Vec<cmd_command_prompt_prompt>,
     flags: i32,
     pane: Option<Weak<RefCell<window_pane>>>,
-    mut resume: Option<tiri_core::tiri_rt::oneshot::Sender<Rc<cmd_list>>>,
+    mut resume: Option<tiri_rt::oneshot::Sender<Rc<cmd_list>>>,
 ) -> tiri_core::shared::status::status_prompt_input_cb {
     let mut current = 0;
     let mut argv = Vec::new();

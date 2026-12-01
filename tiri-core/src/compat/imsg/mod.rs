@@ -192,4 +192,4 @@ fn encode_imsg_hdr(hdr: imsg_hdr) -> [u8; IMSG_HEADER_SIZE] {
 }
 
 mod argv;
-pub use argv::{unpack_argv, InvalidArgv};
+pub(crate) use argv::{unpack_argv, InvalidArgv};

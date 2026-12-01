@@ -75,7 +75,7 @@ async fn cmd_break_pane_exec(
     let source = source_target.clone();
     let tc_owner = target_client.upgrade();
     let mut tc: Option<ClientRef> = tc_owner.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = source.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = source.winlink_handle();
     let mut src_s: Option<SessionRef> = source.session_handle();
     let mut dst_s: Option<SessionRef> = target.session_handle();
     let pane_owner = source.pane_handle().expect("live break pane");

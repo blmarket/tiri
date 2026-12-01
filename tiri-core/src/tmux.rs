@@ -98,7 +98,7 @@ pub fn setblocking(fd: std::os::fd::BorrowedFd<'_>, state: ::core::ffi::c_int) {
     let _ = tiri_sys::set_nonblocking(fd, state == 0);
 }
 
-pub fn get_timer() -> uint64_t {
+pub(crate) fn get_timer() -> uint64_t {
     let time = tiri_sys::clock_time(CLOCK_MONOTONIC)
         .or_else(|_| tiri_sys::clock_time(CLOCK_REALTIME))
         .unwrap_or_default();
@@ -127,7 +127,7 @@ pub fn check_name(name: &CStr) -> bool {
     utf8_isvalid(name)
 }
 
-pub fn sig2name(signo: ::core::ffi::c_int) -> CString {
+pub(crate) fn sig2name(signo: ::core::ffi::c_int) -> CString {
     match tiri_sys::signal_name(signo) {
         Some(name) => name.to_owned(),
         None => CString::new(signo.to_string()).expect("decimal number has no NUL"),

@@ -11,7 +11,7 @@ use tiri_core::r#proc::proc_start;
 use tiri_core::reactor::{enqueue, shutdown_runtime};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::client::ClientRef;
-use tiri_core::tiri_rt::Runtime;
+use tiri_rt::Runtime;
 use tiri_core::tmux::set_socket_path;
 
 #[test]

@@ -9,7 +9,7 @@ use tiri_core::format::bytes::write_cstr;
 use tiri_core::log::{fatalx, log_bytes, log_cstr, log_debug};
 use tiri_core::shared::abi::u_int;
 use tiri_core::shared::client::ClientRef;
-use tiri_core::text::action_helpers::{
+use tiri_core::actions::{
     log_argv as cmd_log_argv, replace_template as cmd_template_replace_cstring,
 };
 

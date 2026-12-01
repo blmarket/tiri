@@ -79,7 +79,7 @@ async fn cmd_kill_window_exec(
 ) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let target = command_target.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut filter: Option<&CStr> = args_get(args, 'f' as i32 as u_char);
     if filter.is_some() && args_has(args, 'a' as i32 as u_char) == 0 {
@@ -123,8 +123,8 @@ fn cmd_kill_window_all(
 ) -> ExecOutcome {
     let target = command_target.clone();
     let mut s: Option<SessionRef> = target.session_handle();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
-    let mut loop_0: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
+    let mut loop_0: refbox::Weak<winlink> = refbox::Weak::new();
     let mut found: u_int = 0;
     let mut kill_current: u_int = 0;
     if !winlinks_prev(&wl.try_borrow().expect("live winlink")).is_alive()
@@ -205,7 +205,7 @@ fn cmd_kill_window_filter(
     cmd_ctx: &Context,
     execution_client: &ClientWeak,
     s_owner: &SessionRef,
-    mut wl: tiri_core::refbox::Weak<winlink>,
+    mut wl: refbox::Weak<winlink>,
     filter: Option<&CStr>,
 ) -> ::core::ffi::c_int {
 

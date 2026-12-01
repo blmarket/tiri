@@ -66,7 +66,7 @@ use crate::wait::wait_for_client_lost as client_lost;
 pub use api::Client;
 pub use model::client;
 
-use crate::actions::unpack_argv;
+use crate::compat::imsg::unpack_argv;
 use crate::actions::Target;
 use crate::actions::Program;
 use crate::compat::imsg::imsg;

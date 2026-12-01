@@ -56,7 +56,7 @@ async fn cmd_list_windows_exec(
     let target = command_target.clone();
     let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut s: Option<SessionRef> = None;
     let mut i: u_int = 0;
     let mut n: u_int = 0;

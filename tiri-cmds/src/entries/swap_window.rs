@@ -54,10 +54,10 @@ async fn cmd_swap_window_exec(
     let target = command_target.clone();
     let mut src: Option<SessionRef> = source.session_handle();
     let mut dst: Option<SessionRef> = target.session_handle();
-    let mut sg_src = tiri_core::refbox::Weak::new();
-    let mut sg_dst = tiri_core::refbox::Weak::new();
-    let mut wl_src: tiri_core::refbox::Weak<winlink> = source.winlink_handle();
-    let mut wl_dst: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut sg_src = refbox::Weak::new();
+    let mut sg_dst = refbox::Weak::new();
+    let mut wl_src: refbox::Weak<winlink> = source.winlink_handle();
+    let mut wl_dst: refbox::Weak<winlink> = target.winlink_handle();
     sg_src = tiri_core::session::session_groups::for_session(
         &src.as_ref()
             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),

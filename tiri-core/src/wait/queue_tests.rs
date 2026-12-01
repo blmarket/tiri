@@ -33,7 +33,7 @@ impl std::task::LocalWake for OnWake {
 
 fn waiter_on_wake(
     on_wake: impl FnOnce() + 'static,
-) -> (Waiter, crate::tiri_rt::oneshot::Receiver<()>) {
+) -> (Waiter, tiri_rt::oneshot::Receiver<()>) {
     let (done, mut resumed) = tiri_rt::oneshot::channel();
     let waiter = Waiter {
         client: Weak::new(),
@@ -54,7 +54,7 @@ fn waiter_on_wake(
 fn recorded_waiters(
     count: usize,
     trace: &Rc<RefCell<Vec<usize>>>,
-) -> (Vec<Waiter>, Vec<crate::tiri_rt::oneshot::Receiver<()>>) {
+) -> (Vec<Waiter>, Vec<tiri_rt::oneshot::Receiver<()>>) {
     (0..count)
         .map(|index| {
             let trace = trace.clone();
@@ -172,7 +172,7 @@ fn reenter_on_wake(
     exec: WaitOp,
 ) -> (
     Waiter,
-    crate::tiri_rt::oneshot::Receiver<()>,
+    tiri_rt::oneshot::Receiver<()>,
     Rc<std::cell::OnceCell<Weak<()>>>,
 ) {
     let reentered = Rc::new(std::cell::OnceCell::new());

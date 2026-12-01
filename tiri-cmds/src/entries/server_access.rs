@@ -13,7 +13,7 @@ use tiri_core::server_acl::{
 use tiri_core::shared::abi::{id_t, u_char, u_int};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::server_acl::SERVER_ACL_IS_GROUP;
-use tiri_core::tiri_sys::{group_id_by_name, user_id, user_id_by_name};
+use tiri_sys::{group_id_by_name, user_id, user_id_by_name};
 pub static cmd_server_access_entry: cmd_entry = {
     cmd_entry {
         name: c"server-access",
@@ -91,7 +91,7 @@ async fn cmd_server_access_exec(
         args_string(args, 0 as u_int).unwrap_or(c""),
         c.as_ref(),
         None,
-        (tiri_core::refbox::Weak::new()).clone(),
+        (refbox::Weak::new()).clone(),
         None,
     );
     if args_has(args, 'g' as i32 as u_char) != 0 {

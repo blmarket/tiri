@@ -26,7 +26,7 @@ thread_local! {
     static CFG_CLIENT: std::cell::Cell<ClientWeak> = const { std::cell::Cell::new(std::rc::Weak::new()) };
     static CFG_FINISHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CFG_QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static CFG_WAITER: std::cell::RefCell<Option<crate::tiri_rt::oneshot::Sender<()>>> =
+    static CFG_WAITER: std::cell::RefCell<Option<tiri_rt::oneshot::Sender<()>>> =
         const { std::cell::RefCell::new(None) };
 }
 static CFG_CAUSES: Mutex<VecDeque<CString>> = Mutex::new(VecDeque::new());
@@ -67,7 +67,7 @@ pub fn cfg_forget_client(client: &ClientRef) {
 
 async fn cfg_client_wait() {
     if !cfg_finished() {
-        let (done, receiver) = crate::tiri_rt::oneshot::channel();
+        let (done, receiver) = tiri_rt::oneshot::channel();
         drop(CFG_WAITER.replace(Some(done)));
         if receiver.await.is_none() {
             std::future::pending::<()>().await;

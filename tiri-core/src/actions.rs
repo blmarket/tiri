@@ -106,7 +106,7 @@ pub fn install(engine: &'static CommandEngine) {
         "command engine already installed"
     );
 }
-pub fn engine() -> &'static CommandEngine {
+fn engine() -> &'static CommandEngine {
     ENGINE.get().expect("command engine is installed")
 }
 
@@ -129,7 +129,7 @@ pub mod sources {
             },
         )
     }
-    pub fn compile_file(
+    pub(crate) fn compile_file(
         bytes: &[u8],
         file: &CStr,
         client: Option<&ClientRef>,
@@ -145,10 +145,10 @@ pub mod sources {
             },
         )
     }
-    pub fn compile_argv(argv: &[CString]) -> Result<ProgramRef, CString> {
+    pub(crate) fn compile_argv(argv: &[CString]) -> Result<ProgramRef, CString> {
         (engine().parse_argv)(argv)
     }
-    pub fn capitalize_error(error: &mut Option<CString>) {
+    pub(crate) fn capitalize_error(error: &mut Option<CString>) {
         if let Some(error) = error {
             let mut bytes = error.as_bytes().to_vec();
             if let Some(first) = bytes.first_mut() {
@@ -193,7 +193,6 @@ impl<T: Program + ?Sized> Program for Rc<T> {
     }
 }
 
-pub use crate::compat::imsg::{unpack_argv, InvalidArgv};
 pub const REPEAT_STATE: i32 = 1;
 pub const CONTROL_REPLY: i32 = 2;
 pub const NO_HOOKS: i32 = 4;

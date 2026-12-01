@@ -7,7 +7,7 @@ use tiri_core::bindings::key_bindings_get_table;
 use tiri_core::format::bytes::write_cstr;
 use tiri_core::server_fn::server_redraw_window;
 use tiri_core::shared::client::ClientWeak;
-use tiri_core::tiri_sys::user_id;
+use tiri_sys::user_id;
 use tiri_core::window::Window as _;
 use tiri_core::window_pane::WindowPane as _;
 use tiri_core::winlink::winlink_window;
@@ -77,7 +77,7 @@ async fn cmd_switch_client_exec(
     let mut tc: Option<ClientRef> = tc_owner.clone();
     let mut selected_session;
     let mut s: Option<SessionRef> = None;
-    let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut wp = None;
     let mut sort_crit: sort_criteria = sort_criteria {
         order: SORT_ACTIVITY,

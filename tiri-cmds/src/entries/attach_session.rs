@@ -11,7 +11,7 @@ use tiri_core::format::bytes::write_cstr;
 use tiri_core::format::format_single_cstring;
 use tiri_core::server_client::ClientRegistry;
 use tiri_core::shared::client::ClientWeak;
-use tiri_core::tiri_sys::user_id;
+use tiri_sys::user_id;
 use tiri_core::window::Window as _;
 
 use crate::shared::command::{
@@ -83,7 +83,7 @@ pub fn cmd_attach_session(
     let mut c: Option<ClientRef> = c_owner.clone();
     let mut c_loop: Option<ClientRef> = None;
     let mut s: Option<SessionRef> = None;
-    let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut wp = None;
     let mut msgtype: msgtype = 0 as msgtype;
     let mut uid: uid_t = 0;

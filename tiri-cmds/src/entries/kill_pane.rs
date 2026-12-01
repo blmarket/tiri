@@ -80,7 +80,7 @@ fn cmd_kill_pane_all(
 ) -> ExecOutcome {
     let target = command_target.clone();
     let mut s: Option<SessionRef> = target.session_handle();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let target_pane = target.pane_handle().expect("kill target pane");
     server_unzoom_window((winlink_window(&wl).as_ref()).expect("live window"));
     let panes = winlink_window(&wl)
@@ -112,7 +112,7 @@ fn cmd_kill_pane_filter(
     cmd_ctx: &Context,
     execution_client: &ClientWeak,
     s_owner: &SessionRef,
-    mut wl: tiri_core::refbox::Weak<winlink>,
+    mut wl: refbox::Weak<winlink>,
     pane_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,
     filter: Option<&CStr>,
 ) -> ::core::ffi::c_int {

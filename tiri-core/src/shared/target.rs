@@ -117,7 +117,7 @@ use crate::shared::client::ClientRef;
 use crate::shared::mouse::mouse_event;
 use crate::shared::rc::same;
 use crate::shared::tree::RB_NEGINF;
-use crate::text::action_helpers::mouse_pane;
+use crate::actions::mouse_pane;
 use crate::window::{winlink_next, winlinks_minmax};
 use crate::window_pane::WindowPane as _;
 use crate::winlink::winlink_window;

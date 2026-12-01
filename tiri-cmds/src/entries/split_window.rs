@@ -99,7 +99,7 @@ async fn cmd_split_window_exec(
         format: None,
         target_session: std::rc::Weak::new(),
         s: std::rc::Weak::new(),
-        wl: tiri_core::refbox::Weak::new(),
+        wl: refbox::Weak::new(),
         tc: std::rc::Weak::new(),
         wp0: std::rc::Weak::new(),
         name: None,
@@ -112,7 +112,7 @@ async fn cmd_split_window_exec(
     let tc_owner = target_client.upgrade();
     let tc: Option<ClientRef> = tc_owner.clone();
     let s: Option<SessionRef> = command_target.session_handle();
-    let wl: tiri_core::refbox::Weak<winlink> = command_target.winlink_handle();
+    let wl: refbox::Weak<winlink> = command_target.winlink_handle();
     let original_window = winlink_window(&wl).expect("split target window");
     let original_pane = command_target.pane_handle().expect("split target pane");
     original_window.unzoom(true);

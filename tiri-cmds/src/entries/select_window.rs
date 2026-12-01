@@ -138,7 +138,7 @@ async fn cmd_select_window_exec(
     let c_owner = execution_client.upgrade();
     let mut c: Option<ClientRef> = c_owner.clone();
     let target = command_target.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let mut s: Option<SessionRef> = target.session_handle();
     let mut next: ::core::ffi::c_int = 0;
     let mut previous: ::core::ffi::c_int = 0;

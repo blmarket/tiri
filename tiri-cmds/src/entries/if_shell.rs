@@ -172,7 +172,7 @@ async fn cmd_if_shell_exec(
         return ExecOutcome::ok();
     }
     let source = self_0.file.clone().map(|file| (file, self_0.line));
-    let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
+    let (done, completed) = tiri_rt::oneshot::channel();
     job.try_borrow_mut()
         .expect("newly registered job")
         .completecb = Some(Box::new(move |completion| {

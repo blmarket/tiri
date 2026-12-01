@@ -7,6 +7,11 @@ edition = "2021"
 [dependencies]
 tiri-core = { path = "../tiri-core" }
 tiri-cmdparse = { path = "../tiri-cmdparse" }
+tiri-buffer = { path = "../tiri-buffer" }
+tiri-rt = { path = "../tiri-rt" }
+tiri-sys = { path = "../tiri-sys" }
+refbox = { package = "tiri-refbox", path = "../tiri-refbox" }
+libc = "0.2"
 
 [lints.clippy]
 missing_safety_doc = "allow"

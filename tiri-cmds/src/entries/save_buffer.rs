@@ -14,7 +14,7 @@ use tiri_core::shared::abi::{u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_CONTROL, ClientWeak};
 use tiri_core::shared::errno::ErrorText;
 use tiri_core::shared::posix_io::{O_APPEND, O_TRUNC};
-use tiri_core::tiri_buffer::SegmentedBuf;
+use tiri_buffer::SegmentedBuf;
 
 pub static cmd_save_buffer_entry: cmd_entry = {
     cmd_entry {

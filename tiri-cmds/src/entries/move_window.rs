@@ -92,7 +92,7 @@ async fn cmd_move_window_exec(
     let tflag = args_get(args, 't' as i32 as u_char);
     let mut src: Option<SessionRef> = source.session_handle();
     let mut dst: Option<SessionRef> = None;
-    let mut wl: tiri_core::refbox::Weak<winlink> = source.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = source.winlink_handle();
     let mut idx: ::core::ffi::c_int = 0;
     let mut kflag: ::core::ffi::c_int = 0;
     let mut dflag: ::core::ffi::c_int = 0;

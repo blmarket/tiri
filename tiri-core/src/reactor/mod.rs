@@ -14,13 +14,14 @@ pub use queue::{ServerCommand, enqueue, running_server_command};
 pub(crate) use queue::{CommandQueue, drain_server_commands};
 use std::os::fd::BorrowedFd;
 pub(crate) use streams::StreamState;
-pub use streams::{
-    bufferevent_disable, bufferevent_enable, bufferevent_get_input, bufferevent_get_output,
-    bufferevent_new, bufferevent_setwatermark, bufferevent_write, bufferevent_write_buffer,
-    BufferEvent, Interests, StreamError, StreamHandle, StreamResult,
+pub(crate) use streams::{
+    bufferevent_disable, bufferevent_enable, bufferevent_get_input, bufferevent_new,
+    bufferevent_setwatermark, bufferevent_write, bufferevent_write_buffer, BufferEvent, Interests,
+    StreamError, StreamHandle,
 };
-pub use tasks::{defer, task_start};
-pub use timers::{background_timer, cancel_background_timers, Timer};
+pub(crate) use tasks::{defer, task_start};
+pub(crate) use timers::cancel_background_timers;
+pub use timers::{background_timer, Timer};
 
 /// Create a task-owned registration; no raw descriptor lookup survives this call.
 pub(crate) fn io(fd: BorrowedFd<'_>) -> std::io::Result<tiri_rt::Io> {

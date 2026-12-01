@@ -74,7 +74,7 @@ async fn cmd_new_window_exec(
         format: None,
         target_session: std::rc::Weak::new(),
         s: std::rc::Weak::new(),
-        wl: tiri_core::refbox::Weak::new(),
+        wl: refbox::Weak::new(),
         tc: std::rc::Weak::new(),
         wp0: std::rc::Weak::new(),
         name: None,
@@ -89,8 +89,8 @@ async fn cmd_new_window_exec(
     let mut _tc: Option<ClientRef> = tc_owner.clone();
     let session_owner = target.session_handle().expect("new-window target session");
     let s = Some(session_owner.clone());
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
-    let mut new_wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
+    let mut new_wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut idx: ::core::ffi::c_int = target.idx;
     let mut before: ::core::ffi::c_int = 0;
     let mut count: ::core::ffi::c_int = args_count(args) as ::core::ffi::c_int;
@@ -122,7 +122,7 @@ async fn cmd_new_window_exec(
             name,
             c_owner.as_ref(),
             Some(&session_owner),
-            (tiri_core::refbox::Weak::new()).clone(),
+            (refbox::Weak::new()).clone(),
             None,
         );
         if !check_name(&expanded) {
@@ -149,7 +149,7 @@ async fn cmd_new_window_exec(
                 wname,
                 c_owner.as_ref(),
                 Some(&session_owner),
-                (tiri_core::refbox::Weak::new()).clone(),
+                (refbox::Weak::new()).clone(),
                 None,
             );
             wl = s

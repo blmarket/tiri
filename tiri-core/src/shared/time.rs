@@ -2,7 +2,7 @@
 use std::ffi::CString;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use ::libc::{timespec, tm, CLOCK_REALTIME};
+pub use ::libc::{tm, CLOCK_REALTIME};
 
 /// Whole Unix seconds for the remaining calendar-time formatting interfaces.
 /// Fractional times before the epoch round down, like the former C timestamp field.

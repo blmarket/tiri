@@ -138,7 +138,7 @@ mod load_buffer_tests {
     use std::time::Duration;
     use tiri_core::paste::{paste_buffer_data, paste_get_name};
     use tiri_core::server_client::Client as _;
-    use tiri_core::tiri_buffer::SegmentedBuf;
+    use tiri_buffer::SegmentedBuf;
 
     fn buffer(name: &CStr) -> Option<Vec<u8>> {
         let pb = paste_get_name(name)?;
@@ -162,7 +162,7 @@ mod load_buffer_tests {
     fn a_reported_file_is_stored_before_the_command_resumes() {
         let mut runtime = TestRuntime::new().unwrap();
         let owner = runtime.client();
-        let (tx, rx) = tiri_core::tiri_rt::oneshot::channel();
+        let (tx, rx) = tiri_rt::oneshot::channel();
         let head = append_load(&mut runtime, &owner, rx);
         assert!(buffer(c"loaded").is_none());
         let outcome = FileOutcome {

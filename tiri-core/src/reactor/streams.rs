@@ -2,7 +2,7 @@ mod api;
 use super::io;
 use crate::control::CONTROL_BUFFER_LOW;
 use crate::shared::event::{bufferevent, bufferevent_data_cb, bufferevent_event_cb};
-pub use api::{BufferEvent, Interests, StreamError, StreamResult};
+pub use api::{BufferEvent, Interests, StreamError};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_short};
 use std::future::{poll_fn, Future};
@@ -270,7 +270,7 @@ pub fn bufferevent_get_input(stream: &mut bufferevent) -> &mut SegmentedBuf {
 }
 /// Schedule an I/O recheck before lending output for synchronous mutation.
 /// Callers must finish modifying the buffer before returning to the reactor.
-pub fn bufferevent_get_output(stream: &mut bufferevent) -> &mut SegmentedBuf {
+fn bufferevent_get_output(stream: &mut bufferevent) -> &mut SegmentedBuf {
     stream.state.wake();
     &mut stream.output
 }

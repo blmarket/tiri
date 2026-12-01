@@ -230,7 +230,7 @@ async fn cmd_list_keys_exec(
         ft,
         tc.as_ref(),
         None,
-        (tiri_core::refbox::Weak::new()).clone(),
+        (refbox::Weak::new()).clone(),
         None,
     );
     format_add(ft, c"notes_only", |out| {

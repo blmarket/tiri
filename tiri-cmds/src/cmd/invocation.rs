@@ -255,6 +255,6 @@ pub fn print(
     ClientRef::print_line(client.upgrade().as_ref(), write);
 }
 
-pub fn print_data(client: &ClientWeak, buffer: &mut tiri_core::tiri_buffer::SegmentedBuf) {
+pub fn print_data(client: &ClientWeak, buffer: &mut tiri_buffer::SegmentedBuf) {
     ClientRef::print_to(client.upgrade().as_ref(), true, buffer);
 }

@@ -13,7 +13,7 @@ use tiri_core::shared::key::{
     KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK,
 };
 use tiri_core::shared::session::SessionRef;
-use tiri_core::text::action_helpers::mouse_pane as cmd_mouse_pane;
+use tiri_core::actions::mouse_pane as cmd_mouse_pane;
 use tiri_core::window::WindowPane;
 use tiri_core::window_clock::window_clock_mode;
 use tiri_core::window_copy::{

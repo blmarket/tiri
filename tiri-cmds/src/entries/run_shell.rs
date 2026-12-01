@@ -29,7 +29,7 @@ use tiri_core::shared::pane::window_pane;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::status::status_message_set;
-use tiri_core::tiri_buffer::{LineEnding, SegmentedBuf};
+use tiri_buffer::{LineEnding, SegmentedBuf};
 use tiri_core::window::Window as _;
 use tiri_core::window_copy::{window_copy_add, window_view_mode};
 use tiri_core::window_pane::WindowPane as _;
@@ -287,7 +287,7 @@ async fn cmd_run_shell_exec(
 
 enum RunShellTimer {
     None,
-    Job(tiri_core::refbox::Weak<job>, Box<dyn FnOnce(JobCompletion)>),
+    Job(refbox::Weak<job>, Box<dyn FnOnce(JobCompletion)>),
     Commands(Rc<cmd_list>),
 }
 
@@ -299,7 +299,7 @@ async fn cmd_run_shell_wait(
     start: impl FnOnce(Option<(&cmd, &ClientWeak)>) -> RunShellTimer,
     delay: Duration,
 ) -> ExecOutcome {
-    let (elapsed, delayed) = tiri_core::tiri_rt::oneshot::channel();
+    let (elapsed, delayed) = tiri_rt::oneshot::channel();
     let timer = Timer::new(delay, move || {
         let _ = elapsed.send(());
     })
@@ -330,7 +330,7 @@ fn cmd_run_shell_completion(
     impl FnOnce(JobCompletion),
     impl Future<Output = ExecOutcome>,
 ) {
-    let (done, completed) = tiri_core::tiri_rt::oneshot::channel();
+    let (done, completed) = tiri_rt::oneshot::channel();
     let callback = move |completion| {
         if !done.is_closed() {
             report(completion);

@@ -51,7 +51,7 @@ async fn cmd_resize_window_exec(
 ) -> ExecOutcome {
     let args = cmd_get_args(self_0);
     let target = command_target.clone();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let window_owner = winlink_window(&wl).expect("resize target window");
     let result = (|| {
         let mut s: Option<SessionRef> = target.session_handle();

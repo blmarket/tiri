@@ -59,7 +59,7 @@ async fn cmd_list_panes_exec(
     let args = cmd_get_args(self_0);
     let target = command_target.clone();
     let mut s: Option<SessionRef> = target.session_handle();
-    let mut wl: tiri_core::refbox::Weak<winlink> = target.winlink_handle();
+    let mut wl: refbox::Weak<winlink> = target.winlink_handle();
     let mut order: sort_order = SORT_ACTIVITY;
     order = sort_order_from_string(args_get(args, 'O' as i32 as u_char));
     if order as ::core::ffi::c_uint == SORT_END as ::core::ffi::c_int as ::core::ffi::c_uint
@@ -116,7 +116,7 @@ fn cmd_list_panes_session(
     mut type_0: ::core::ffi::c_int,
 ) {
     let s = Some(s_owner.clone());
-    let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     wl = s
         .as_ref()
         .expect("live session")
@@ -136,7 +136,7 @@ fn cmd_list_panes_session(
 fn cmd_list_panes_window(
     self_0: &cmd,
     s_owner: &SessionRef,
-    mut wl: tiri_core::refbox::Weak<winlink>,
+    mut wl: refbox::Weak<winlink>,
     cmd_ctx: &Context,
     execution_client: &ClientWeak,
     mut type_0: ::core::ffi::c_int,

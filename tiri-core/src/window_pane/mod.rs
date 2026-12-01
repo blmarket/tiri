@@ -125,14 +125,14 @@ use libc::{REG_EXTENDED, REG_ICASE, SIGHUP};
 
 pub(super) struct PaneWaiter {
     client: crate::shared::client::ClientWeak,
-    done: crate::tiri_rt::oneshot::Sender<()>,
+    done: tiri_rt::oneshot::Sender<()>,
 }
 
 impl PaneWaiter {
     pub(super) fn pair(
         client: crate::shared::client::ClientWeak,
     ) -> (Self, impl std::future::Future<Output = ()> + 'static) {
-        let (done, receiver) = crate::tiri_rt::oneshot::channel();
+        let (done, receiver) = tiri_rt::oneshot::channel();
         let wait = async move {
             if receiver.await.is_none() {
                 std::future::pending::<()>().await;

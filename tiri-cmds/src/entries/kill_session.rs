@@ -52,8 +52,8 @@ async fn cmd_kill_session_exec(
     let args = cmd_get_args(self_0);
     let target = command_target.clone();
     let source = target.s.upgrade().expect("live target session");
-    let mut sg = tiri_core::refbox::Weak::new();
-    let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut sg = refbox::Weak::new();
+    let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut filter: Option<&CStr> = args_get(args, 'f' as i32 as u_char);
     if filter.is_some()
         && (args_has(args, 'a' as i32 as u_char) == 0 || args_has(args, 'C' as i32 as u_char) != 0)
@@ -144,7 +144,7 @@ fn cmd_kill_session_filter(
         ft,
         None,
         Some(s_owner),
-        (tiri_core::refbox::Weak::new()).clone(),
+        (refbox::Weak::new()).clone(),
         None,
     );
     let expanded = format_expand_cstring(ft, filter);

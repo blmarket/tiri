@@ -9,4 +9,4 @@ pub mod utf8_combined;
 pub mod utf8_decode;
 mod utf8_width;
 
-pub mod action_helpers;
+pub(crate) mod action_helpers;

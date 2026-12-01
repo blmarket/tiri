@@ -12,7 +12,7 @@ use tiri_core::arguments::{args_count, args_has, args_parse, args_string};
 use tiri_core::cfg::{cfg_add_cause, cfg_finished, cfg_print_causes};
 use tiri_core::file::{FileOutcome, file_read_with_completion};
 use tiri_core::format::bytes::write_cstr;
-use tiri_core::libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
+use libc::{EINVAL, ENOENT, ENOMEM, GLOB_NOMATCH, GLOB_NOSPACE};
 use tiri_core::log::{log_cstr, log_debug};
 use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
@@ -241,7 +241,7 @@ async fn cmd_source_file_exec(
                 "cmd_source_file_exec",
                 log_cstr(&pattern)
             ));
-            match tiri_core::tiri_sys::glob(pattern.as_c_str()) {
+            match tiri_sys::glob(pattern.as_c_str()) {
                 Err(result) => {
                     if result != GLOB_NOMATCH || !flags & CMD_PARSE_QUIET != 0 {
                         let error = if result == GLOB_NOMATCH {

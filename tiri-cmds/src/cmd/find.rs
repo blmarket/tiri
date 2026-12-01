@@ -14,10 +14,10 @@ use tiri_core::shared::target::{
     best_client as cmd_find_best_client, best_session as cmd_find_best_session,
     inside_pane as cmd_find_inside_pane,
 };
-use tiri_core::text::action_helpers::{
+use tiri_core::actions::{
     mouse_pane as cmd_mouse_pane, mouse_window as cmd_mouse_window,
 };
-use tiri_core::tiri_sys::fnmatch;
+use tiri_sys::fnmatch;
 use tiri_core::window::{
     Window, winlink_find_by_index, winlink_next, winlink_next_by_number,
     winlink_previous_by_number, winlinks_minmax,
@@ -195,7 +195,7 @@ impl TargetLookup for cmd_find_state {
         -(1 as ::core::ffi::c_int)
     }
     fn get_window_with_session(&mut self, window: &CStr) -> ::core::ffi::c_int {
-        let mut wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+        let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
         let mut idx: ::core::ffi::c_int = 0;
         let mut n: ::core::ffi::c_int = 0;
         let mut exact: ::core::ffi::c_int = 0;
@@ -374,7 +374,7 @@ impl TargetLookup for cmd_find_state {
                 }
             }
         }
-        self.set_wl((tiri_core::refbox::Weak::new()).clone());
+        self.set_wl((refbox::Weak::new()).clone());
         wl = self
             .session_handle()
             .expect("window target session")
@@ -404,7 +404,7 @@ impl TargetLookup for cmd_find_state {
         if exact != 0 {
             return -(1 as ::core::ffi::c_int);
         }
-        self.set_wl((tiri_core::refbox::Weak::new()).clone());
+        self.set_wl((refbox::Weak::new()).clone());
         wl = self
             .session_handle()
             .expect("window target session")
@@ -431,7 +431,7 @@ impl TargetLookup for cmd_find_state {
             self.set_w(winlink_window(&self.winlink_handle()).as_ref());
             return 0 as ::core::ffi::c_int;
         }
-        self.set_wl((tiri_core::refbox::Weak::new()).clone());
+        self.set_wl((refbox::Weak::new()).clone());
         wl = self
             .session_handle()
             .expect("window target session")
@@ -774,7 +774,7 @@ impl TargetLookup for cmd_find_state {
                 match type_0 as ::core::ffi::c_uint {
                     0 => {
                         {
-                            let mut wl = tiri_core::refbox::Weak::new();
+                            let mut wl = refbox::Weak::new();
                             let mut mouse_session_owner = None;
                             mouse_pane_owner =
                                 cmd_mouse_pane(m, Some(&mut mouse_session_owner), Some(&mut wl));

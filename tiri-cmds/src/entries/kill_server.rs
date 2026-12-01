@@ -56,7 +56,7 @@ pub static cmd_start_server_entry: cmd_entry = {
 async fn cmd_kill_server_exec(self_0: &cmd) -> ExecOutcome {
     if std::ptr::eq(cmd_get_entry(self_0), &cmd_kill_server_entry) {
         let _ =
-            tiri_core::tiri_sys::send_signal(std::process::id() as tiri_core::libc::pid_t, SIGTERM);
+            tiri_sys::send_signal(std::process::id() as libc::pid_t, SIGTERM);
     }
     ExecOutcome::ok()
 }

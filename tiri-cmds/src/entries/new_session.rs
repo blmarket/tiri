@@ -117,7 +117,7 @@ async fn cmd_new_session_exec(
     let mut env: Option<Box<environ>> = None;
     let mut oo: Option<options> = None;
     let mut tio: Option<termios> = None;
-    let mut sg = tiri_core::refbox::Weak::new();
+    let mut sg = refbox::Weak::new();
     let mut group: Option<&CStr> = None;
     let mut cwd: Option<CString> = None;
     let mut wname_owned: Option<CString> = None;
@@ -136,7 +136,7 @@ async fn cmd_new_session_exec(
         format: None,
         target_session: std::rc::Weak::new(),
         s: std::rc::Weak::new(),
-        wl: tiri_core::refbox::Weak::new(),
+        wl: refbox::Weak::new(),
         tc: std::rc::Weak::new(),
         wp0: std::rc::Weak::new(),
         name: None,
@@ -174,7 +174,7 @@ async fn cmd_new_session_exec(
             tmp,
             c.as_ref(),
             None,
-            (tiri_core::refbox::Weak::new()).clone(),
+            (refbox::Weak::new()).clone(),
             None,
         );
         if !check_name(&ename) {
@@ -194,7 +194,7 @@ async fn cmd_new_session_exec(
             tmp,
             c.as_ref(),
             None,
-            (tiri_core::refbox::Weak::new()).clone(),
+            (refbox::Weak::new()).clone(),
             None,
         );
         if !check_name(&ename) {
@@ -303,7 +303,7 @@ async fn cmd_new_session_exec(
                             tmp,
                             c.as_ref(),
                             None,
-                            (tiri_core::refbox::Weak::new()).clone(),
+                            (refbox::Weak::new()).clone(),
                             None,
                         ));
                     } else {

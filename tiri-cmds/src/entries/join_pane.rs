@@ -63,8 +63,8 @@ async fn cmd_join_pane_exec(
     let target = command_target.clone();
     let source = source_target.clone();
     let mut dst_s: Option<SessionRef> = None;
-    let mut src_wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
-    let mut dst_wl: tiri_core::refbox::Weak<winlink> = tiri_core::refbox::Weak::new();
+    let mut src_wl: refbox::Weak<winlink> = refbox::Weak::new();
+    let mut dst_wl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut dst_idx: ::core::ffi::c_int = 0;
     dst_s = target.session_handle();
     dst_wl = target.winlink_handle();

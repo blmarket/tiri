@@ -551,6 +551,8 @@ dependencies = [
  "syn 2.0.106",
  "tiri-cmds",
  "tiri-core",
+ "tiri-refbox",
+ "tiri-rt",
  "tiri-sys",
 ]
 
@@ -570,8 +572,13 @@ dependencies = [
 name = "tiri-cmds"
 version = "0.0.0"
 dependencies = [
+ "libc",
+ "tiri-buffer",
  "tiri-cmdparse",
  "tiri-core",
+ "tiri-refbox",
+ "tiri-rt",
+ "tiri-sys",
 ]
 
 [[package]]
