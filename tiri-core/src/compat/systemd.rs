@@ -15,8 +15,8 @@ use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 use tiri_sdbus::{Bus, Variant};
 
-pub const EPFNOSUPPORT: ::core::ffi::c_int = 96 as ::core::ffi::c_int;
-pub const SD_LISTEN_FDS_START: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
+pub(crate) const EPFNOSUPPORT: ::core::ffi::c_int = 96 as ::core::ffi::c_int;
+pub(crate) const SD_LISTEN_FDS_START: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
 
 const SYSTEMD_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -31,7 +31,7 @@ pub fn systemd_activated() -> bool {
 }
 /// Adopt the socket systemd passed, unsetting `LISTEN_FDS` so it is adopted
 /// once, or create one when none was passed.
-pub fn systemd_create_socket(flags: uint64_t) -> Result<UnixListener, CString> {
+pub(crate) fn systemd_create_socket(flags: uint64_t) -> Result<UnixListener, CString> {
     let fds = daemon::listen_fds(true).map_or(0, |fds| fds.len());
     let error = if fds > 1 {
         E2BIG
@@ -89,7 +89,7 @@ const JOB_REMOVED_MATCH: &CStr = c"type='signal',sender='org.freedesktop.systemd
 
 /// Move the calling (forked pane) process into a new transient scope unit and
 /// wait for systemd to finish creating it.
-pub fn systemd_move_to_new_cgroup() -> Result<(), CString> {
+pub(crate) fn systemd_move_to_new_cgroup() -> Result<(), CString> {
     let start = Instant::now();
     let job: OnceCell<CString> = OnceCell::new();
     let done = Cell::new(false);

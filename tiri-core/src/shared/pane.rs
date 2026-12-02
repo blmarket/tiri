@@ -19,7 +19,7 @@ pub struct window_pane_offset {
 
 /// A copy of the unconsumed output for a copied pane offset, without
 /// borrowing a pane model or making the input contiguous.
-pub fn pane_output_data(
+pub(crate) fn pane_output_data(
     input: &tiri_buffer::SegmentedBuf,
     base_offset: size_t,
     offset: &window_pane_offset,
@@ -35,53 +35,53 @@ pub fn pane_output_data(
 }
 
 /// Boxes preserve resize addresses while the queue grows or removes entries.
-pub type window_pane_resizes = VecDeque<Box<window_pane_resize>>;
+pub(crate) type window_pane_resizes = VecDeque<Box<window_pane_resize>>;
 
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
-pub struct window_pane_resize {
+pub(crate) struct window_pane_resize {
     pub sx: u_int,
     pub sy: u_int,
     pub osx: u_int,
     pub osy: u_int,
 }
-pub const PANE_CHANGED: ::core::ffi::c_int = 0x80 as ::core::ffi::c_int;
-pub const PANE_STYLECHANGED: ::core::ffi::c_int = 0x1000 as ::core::ffi::c_int;
-pub const PANE_THEMECHANGED: ::core::ffi::c_int = 0x2000 as ::core::ffi::c_int;
-pub const PANE_INPUTOFF: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
-pub const PANE_MINIMUM: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PANE_REDRAW: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const PANE_CHANGED: ::core::ffi::c_int = 0x80 as ::core::ffi::c_int;
+pub(crate) const PANE_STYLECHANGED: ::core::ffi::c_int = 0x1000 as ::core::ffi::c_int;
+pub(crate) const PANE_THEMECHANGED: ::core::ffi::c_int = 0x2000 as ::core::ffi::c_int;
+pub(crate) const PANE_INPUTOFF: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
+pub(crate) const PANE_MINIMUM: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+pub(crate) const PANE_REDRAW: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 pub const PANE_STATUS_TOP: ::core::ffi::c_int = 1;
-pub const PANE_STATUS_BOTTOM: ::core::ffi::c_int = 2;
-pub const PANE_STATUS_TOP_FLOATING: i32 = 3;
-pub const PANE_STATUS_BOTTOM_FLOATING: i32 = 4;
-pub const PANE_SCROLLBARS_RIGHT: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_LEFT: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PANE_STATUSDRAWN: ::core::ffi::c_int = 0x400 as ::core::ffi::c_int;
-pub const PANE_UNSEENCHANGES: ::core::ffi::c_int = 0x4000 as ::core::ffi::c_int;
-pub const PANE_CMDRUNNING: ::core::ffi::c_int = 0x20000 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_ALWAYS: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-pub const PANE_ACTIVITY: ::core::ffi::c_int = 0x40000 as ::core::ffi::c_int;
-pub const PANE_REDRAWSCROLLBAR: ::core::ffi::c_int = 0x8000 as ::core::ffi::c_int;
-pub const PANE_BORDER_COLOUR: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PANE_STATUS_OFF: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_OFF: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const PANE_BORDER_ARROWS: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-pub const PANE_BORDER_BOTH: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
-pub const PANE_NEWSTATUS: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
-pub const PANE_DROP: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
-pub const PANE_EXITED: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_MODAL: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_AUTOHIDE: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
-pub const PANE_EMPTY: ::core::ffi::c_int = 0x800 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_DEFAULT_PADDING: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_DEFAULT_WIDTH: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const PANE_SCROLLBARS_CHARACTER: ::core::ffi::c_int = ' ' as i32;
-pub const PANE_FOCUSED: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-pub const PANE_DESTROYED: ::core::ffi::c_int = 0x10000 as ::core::ffi::c_int;
-pub const PANE_MODAL: i32 = 0x80000;
-pub const PANE_CAPTUREALLKEYS: i32 = 0x100000;
-pub const PANE_CLOSEONCANCEL: i32 = 0x200000;
+pub(crate) const PANE_STATUS_BOTTOM: ::core::ffi::c_int = 2;
+pub(crate) const PANE_STATUS_TOP_FLOATING: i32 = 3;
+pub(crate) const PANE_STATUS_BOTTOM_FLOATING: i32 = 4;
+pub(crate) const PANE_SCROLLBARS_RIGHT: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_LEFT: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+pub(crate) const PANE_STATUSDRAWN: ::core::ffi::c_int = 0x400 as ::core::ffi::c_int;
+pub(crate) const PANE_UNSEENCHANGES: ::core::ffi::c_int = 0x4000 as ::core::ffi::c_int;
+pub(crate) const PANE_CMDRUNNING: ::core::ffi::c_int = 0x20000 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_ALWAYS: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
+pub(crate) const PANE_ACTIVITY: ::core::ffi::c_int = 0x40000 as ::core::ffi::c_int;
+pub(crate) const PANE_REDRAWSCROLLBAR: ::core::ffi::c_int = 0x8000 as ::core::ffi::c_int;
+pub(crate) const PANE_BORDER_COLOUR: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+pub(crate) const PANE_STATUS_OFF: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_OFF: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+pub(crate) const PANE_BORDER_ARROWS: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
+pub(crate) const PANE_BORDER_BOTH: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
+pub(crate) const PANE_NEWSTATUS: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
+pub(crate) const PANE_DROP: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const PANE_EXITED: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_MODAL: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_AUTOHIDE: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
+pub(crate) const PANE_EMPTY: ::core::ffi::c_int = 0x800 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_DEFAULT_PADDING: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_DEFAULT_WIDTH: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
+pub(crate) const PANE_SCROLLBARS_CHARACTER: ::core::ffi::c_int = ' ' as i32;
+pub(crate) const PANE_FOCUSED: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const PANE_DESTROYED: ::core::ffi::c_int = 0x10000 as ::core::ffi::c_int;
+pub(crate) const PANE_MODAL: i32 = 0x80000;
+pub(crate) const PANE_CAPTUREALLKEYS: i32 = 0x100000;
+pub(crate) const PANE_CLOSEONCANCEL: i32 = 0x200000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PaneWaitFor {
@@ -90,7 +90,7 @@ pub enum PaneWaitFor {
 }
 
 /// The prompt cleanup closure owns this record; all other handles observe it.
-pub struct window_pane_prompt {
+pub(crate) struct window_pane_prompt {
     pub wp_id: u_int,
     pub c: ClientWeak,
     pub inputcb: status_prompt_input_cb,
@@ -99,13 +99,13 @@ pub struct window_pane_prompt {
 }
 
 #[derive(Default)]
-pub enum PaneScreenSource {
+pub(crate) enum PaneScreenSource {
     #[default]
     Base,
     Mode(refbox::Weak<window_mode_entry>),
 }
 
-pub type window_pane_modes = Vec<refbox::RefBox<window_mode_entry>>;
+pub(crate) type window_pane_modes = Vec<refbox::RefBox<window_mode_entry>>;
 
 /// Ordered, non-owning pane handles. Retained Rc references keep allocations
 /// alive; this collection only records order.
@@ -190,7 +190,7 @@ impl PaneHistory {
 }
 
 #[repr(C)]
-pub struct window_pane_tree {
+pub(crate) struct window_pane_tree {
     /// The global pane index owns both its map and the Rc pane records.
     pub storage: std::collections::BTreeMap<u_int, std::rc::Rc<std::cell::RefCell<window_pane>>>,
 }

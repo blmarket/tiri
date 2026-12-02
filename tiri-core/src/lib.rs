@@ -39,8 +39,8 @@ mod format_draw;
 mod fuzzy;
 pub mod grid;
 pub mod hooks;
-pub mod hyperlinks;
-pub mod input_keys;
+mod hyperlinks;
+mod input_keys;
 pub mod job;
 pub mod json;
 pub mod key_string;
@@ -56,11 +56,11 @@ mod plugin;
 pub mod r#proc;
 pub mod prompt;
 pub mod prompt_history;
-pub mod regsub;
+mod regsub;
 pub mod resize;
-pub mod screen;
+mod screen;
 mod screen_redraw;
-pub mod screen_write;
+mod screen_write;
 pub mod server;
 pub mod server_acl;
 pub mod server_client;
@@ -87,7 +87,7 @@ pub mod window_pane;
 pub mod window_panes;
 pub mod window_switch;
 pub mod window_tree;
-pub mod window_visible;
+mod window_visible;
 pub mod winlink;
 
 pub mod reactor;
@@ -95,3 +95,6 @@ pub mod reactor;
 pub mod actions;
 
 pub mod bindings;
+
+#[cfg(test)]
+mod internal_tests;

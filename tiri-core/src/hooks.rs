@@ -91,7 +91,7 @@ impl HooksEvents {
 }
 
 #[repr(C)]
-pub struct hooks_data<'a> {
+pub(crate) struct hooks_data<'a> {
     pub name: &'a CStr,
     pub formats: Box<format_tree>,
     pub client: ClientWeak,
@@ -405,7 +405,7 @@ pub fn hooks_valid_event_name(name: &CStr) -> ::core::ffi::c_int {
         as ::core::ffi::c_int
 }
 
-pub fn hooks_build_events() {
+pub(crate) fn hooks_build_events() {
     for oe in options_table
         .iter()
         .take_while(|entry| entry.name.is_some())

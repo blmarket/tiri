@@ -73,7 +73,7 @@ impl key_tables {
     }
 }
 
-pub fn key_bindings_set_note(bd: &mut key_binding, note: Option<&CStr>) {
+pub(crate) fn key_bindings_set_note(bd: &mut key_binding, note: Option<&CStr>) {
     bd.note = note.map(CStr::to_owned);
 }
 
@@ -97,7 +97,7 @@ pub fn key_bindings_get(table: &key_table, key: key_code) -> Option<&key_binding
     table.key_bindings.get(key)
 }
 
-pub fn key_bindings_get_default(table: &key_table, key: key_code) -> Option<&key_binding> {
+pub(crate) fn key_bindings_get_default(table: &key_table, key: key_code) -> Option<&key_binding> {
     table.default_key_bindings.get(key)
 }
 
@@ -231,7 +231,7 @@ fn key_bindings_init_done() {
     }
 }
 
-pub fn key_bindings_init() {
+pub(crate) fn key_bindings_init() {
     let defaults = DEFAULT_BINDINGS.get().copied().unwrap_or(&[]);
     for command in defaults {
         let commands = crate::actions::sources::compile(command).unwrap_or_else(|error| {

@@ -40,9 +40,9 @@ use tiri_sys::{
     send_signal, set_signal_mask, Program, SignalMask,
 };
 
-pub const JOB_CLOSED: job_state = 2;
-pub const JOB_DEAD: job_state = 1;
-pub const JOB_RUNNING: job_state = 0;
+pub(crate) const JOB_CLOSED: job_state = 2;
+pub(crate) const JOB_DEAD: job_state = 1;
+pub(crate) const JOB_RUNNING: job_state = 0;
 
 fn job_completion(job: &job) -> JobCompletion {
     let output = job
@@ -300,7 +300,7 @@ fn job_log(action: &str, job: &job) {
 
 /// Remove ownership before callbacks, but keep the allocation and resources alive
 /// until the free callback returns. Reentrant cancellation is a no-op.
-pub fn job_free(handle: &Weak<job>) {
+pub(crate) fn job_free(handle: &Weak<job>) {
     let Some(owner) = jobs::remove(handle) else {
         return;
     };
@@ -325,7 +325,7 @@ pub fn job_free(handle: &Weak<job>) {
     }
 }
 
-pub fn job_resize(handle: &Weak<job>, sx: u_int, sy: u_int) {
+pub(crate) fn job_resize(handle: &Weak<job>, sx: u_int, sy: u_int) {
     let job = handle.try_borrow_mut().expect("live popup job");
     if job.flags & JOB_PTY == 0 {
         return;
@@ -421,7 +421,7 @@ fn job_error_callback(handle: &Weak<job>) {
     }
 }
 
-pub fn job_check_died(pid: pid_t, status: ExitStatus) {
+pub(crate) fn job_check_died(pid: pid_t, status: ExitStatus) {
     let Some(handle) = jobs::snapshot()
         .into_iter()
         .find(|handle| handle.try_borrow_mut().expect("registered job").pid == pid)
@@ -451,7 +451,7 @@ pub fn job_check_died(pid: pid_t, status: ExitStatus) {
     }
 }
 
-pub fn job_get_event(handle: &Weak<job>) -> crate::reactor::StreamHandle {
+pub(crate) fn job_get_event(handle: &Weak<job>) -> crate::reactor::StreamHandle {
     handle
         .try_borrow_mut()
         .expect("live job stream")
@@ -459,7 +459,7 @@ pub fn job_get_event(handle: &Weak<job>) -> crate::reactor::StreamHandle {
         .clone()
 }
 
-pub fn job_kill_all() {
+pub(crate) fn job_kill_all() {
     for handle in jobs::snapshot() {
         let job = handle.try_borrow_mut().expect("registered job");
         if job.pid != -1 {
@@ -468,7 +468,7 @@ pub fn job_kill_all() {
     }
 }
 
-pub fn job_still_running() -> ::core::ffi::c_int {
+pub(crate) fn job_still_running() -> ::core::ffi::c_int {
     jobs::snapshot().iter().any(|handle| {
         let job = handle.try_borrow_mut().expect("registered job");
         job.flags & JOB_NOWAIT == 0 && job.state == JOB_RUNNING

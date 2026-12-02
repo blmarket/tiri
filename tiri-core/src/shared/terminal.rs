@@ -6,7 +6,7 @@ use std::os::fd::BorrowedFd;
 /// Terminal attributes owned by a model record. libc's termios has no
 /// Default; the all-zero record is the translated model's initial value.
 #[derive(Copy, Clone)]
-pub struct TerminalAttributes(pub termios);
+pub(crate) struct TerminalAttributes(pub termios);
 
 impl Default for TerminalAttributes {
     fn default() -> Self {

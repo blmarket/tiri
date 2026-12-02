@@ -98,7 +98,7 @@ fn window_customize_uppercase_cause(cause: &mut Option<CString>) {
 }
 
 #[repr(C)]
-pub struct window_customize_modedata {
+pub(crate) struct window_customize_modedata {
     pub wp: Weak<RefCell<window_pane>>,
     pub data: Option<std::rc::Rc<std::cell::RefCell<mode_tree_data>>>,
     pub editor: Option<EditorHandle>,
@@ -120,11 +120,11 @@ impl window_customize_modedata {
     }
 }
 
-pub type window_customize_change = ::core::ffi::c_uint;
-pub const WINDOW_CUSTOMIZE_RESET: window_customize_change = 1;
-pub const WINDOW_CUSTOMIZE_UNSET: window_customize_change = 0;
+pub(crate) type window_customize_change = ::core::ffi::c_uint;
+pub(crate) const WINDOW_CUSTOMIZE_RESET: window_customize_change = 1;
+pub(crate) const WINDOW_CUSTOMIZE_UNSET: window_customize_change = 0;
 #[derive(Clone)]
-pub struct window_customize_itemdata {
+pub(crate) struct window_customize_itemdata {
     pub type_0: window_customize_item_type,
     pub option_type: window_customize_option_type,
     pub scope: window_customize_scope,
@@ -232,37 +232,37 @@ fn window_customize_set_item_array_key(item: &mut window_customize_itemdata, val
 fn window_customize_new_item() -> Box<window_customize_itemdata> {
     Box::new(window_customize_itemdata::new())
 }
-pub type window_customize_scope = ::core::ffi::c_uint;
-pub const WINDOW_CUSTOMIZE_SESSION_ENVIRONMENT: window_customize_scope = 9;
-pub const WINDOW_CUSTOMIZE_GLOBAL_ENVIRONMENT: window_customize_scope = 8;
-pub const WINDOW_CUSTOMIZE_PANE: window_customize_scope = 7;
-pub const WINDOW_CUSTOMIZE_WINDOW: window_customize_scope = 6;
-pub const WINDOW_CUSTOMIZE_GLOBAL_WINDOW: window_customize_scope = 5;
-pub const WINDOW_CUSTOMIZE_SESSION: window_customize_scope = 4;
-pub const WINDOW_CUSTOMIZE_GLOBAL_SESSION: window_customize_scope = 3;
-pub const WINDOW_CUSTOMIZE_SERVER: window_customize_scope = 2;
-pub const WINDOW_CUSTOMIZE_KEY: window_customize_scope = 1;
-pub const WINDOW_CUSTOMIZE_NONE: window_customize_scope = 0;
-pub type window_customize_option_type = ::core::ffi::c_uint;
-pub const WINDOW_CUSTOMIZE_HOOKS: window_customize_option_type = 1;
-pub const WINDOW_CUSTOMIZE_OPTIONS: window_customize_option_type = 0;
-pub type window_customize_item_type = ::core::ffi::c_uint;
-pub const WINDOW_CUSTOMIZE_ITEM_ENVIRONMENT: window_customize_item_type = 2;
-pub const WINDOW_CUSTOMIZE_ITEM_KEY: window_customize_item_type = 1;
-pub const WINDOW_CUSTOMIZE_ITEM_OPTION: window_customize_item_type = 0;
+pub(crate) type window_customize_scope = ::core::ffi::c_uint;
+pub(crate) const WINDOW_CUSTOMIZE_SESSION_ENVIRONMENT: window_customize_scope = 9;
+pub(crate) const WINDOW_CUSTOMIZE_GLOBAL_ENVIRONMENT: window_customize_scope = 8;
+pub(crate) const WINDOW_CUSTOMIZE_PANE: window_customize_scope = 7;
+pub(crate) const WINDOW_CUSTOMIZE_WINDOW: window_customize_scope = 6;
+pub(crate) const WINDOW_CUSTOMIZE_GLOBAL_WINDOW: window_customize_scope = 5;
+pub(crate) const WINDOW_CUSTOMIZE_SESSION: window_customize_scope = 4;
+pub(crate) const WINDOW_CUSTOMIZE_GLOBAL_SESSION: window_customize_scope = 3;
+pub(crate) const WINDOW_CUSTOMIZE_SERVER: window_customize_scope = 2;
+pub(crate) const WINDOW_CUSTOMIZE_KEY: window_customize_scope = 1;
+pub(crate) const WINDOW_CUSTOMIZE_NONE: window_customize_scope = 0;
+pub(crate) type window_customize_option_type = ::core::ffi::c_uint;
+pub(crate) const WINDOW_CUSTOMIZE_HOOKS: window_customize_option_type = 1;
+pub(crate) const WINDOW_CUSTOMIZE_OPTIONS: window_customize_option_type = 0;
+pub(crate) type window_customize_item_type = ::core::ffi::c_uint;
+pub(crate) const WINDOW_CUSTOMIZE_ITEM_ENVIRONMENT: window_customize_item_type = 2;
+pub(crate) const WINDOW_CUSTOMIZE_ITEM_KEY: window_customize_item_type = 1;
+pub(crate) const WINDOW_CUSTOMIZE_ITEM_OPTION: window_customize_item_type = 0;
 #[repr(C)]
-pub struct window_customize_editdata {
+pub(crate) struct window_customize_editdata {
     pub wp_id: u_int,
     pub edit_type: window_customize_edit_type,
     pub item: Box<window_customize_itemdata>,
 }
-pub type window_customize_edit_type = ::core::ffi::c_uint;
-pub const WINDOW_CUSTOMIZE_EDIT_ENVIRONMENT: window_customize_edit_type = 3;
-pub const WINDOW_CUSTOMIZE_EDIT_KEY_NOTE: window_customize_edit_type = 2;
-pub const WINDOW_CUSTOMIZE_EDIT_KEY_COMMAND: window_customize_edit_type = 1;
-pub const WINDOW_CUSTOMIZE_EDIT_OPTION: window_customize_edit_type = 0;
+pub(crate) type window_customize_edit_type = ::core::ffi::c_uint;
+pub(crate) const WINDOW_CUSTOMIZE_EDIT_ENVIRONMENT: window_customize_edit_type = 3;
+pub(crate) const WINDOW_CUSTOMIZE_EDIT_KEY_NOTE: window_customize_edit_type = 2;
+pub(crate) const WINDOW_CUSTOMIZE_EDIT_KEY_COMMAND: window_customize_edit_type = 1;
+pub(crate) const WINDOW_CUSTOMIZE_EDIT_OPTION: window_customize_edit_type = 0;
 
-pub const WINDOW_CUSTOMIZE_DEFAULT_FORMAT: &CStr = c"#{?is_option,#{?option_is_global,,#[reverse](#{option_scope})#[default] }#[fg=themelightgrey]#[ignore]#{option_value}#{?option_unit, #{option_unit},},#{?is_environment,#[fg=themelightgrey]#[ignore]#{environment_value},#{key}}}";
+pub(crate) const WINDOW_CUSTOMIZE_DEFAULT_FORMAT: &CStr = c"#{?is_option,#{?option_is_global,,#[reverse](#{option_scope})#[default] }#[fg=themelightgrey]#[ignore]#{option_value}#{?option_unit, #{option_unit},},#{?is_environment,#[fg=themelightgrey]#[ignore]#{environment_value},#{key}}}";
 static window_customize_menu_items: [menu_item<'static>; 11] = [
     menu_item {
         name: c"Select",

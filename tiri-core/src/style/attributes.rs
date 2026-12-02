@@ -26,7 +26,7 @@ const NAMES: &[(&[u8], i32)] = &[
 ];
 
 /// Parse an entire byte slice. Embedded NUL and invalid attribute lists return None.
-pub fn attributes_parse(input: &[u8]) -> Option<i32> {
+pub(crate) fn attributes_parse(input: &[u8]) -> Option<i32> {
     fn delimiter(b: &u8) -> bool {
         b" ,|".contains(b)
     }
@@ -60,7 +60,7 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
 
 /// Parse a NUL-terminated byte string without retaining its pointer.
 /// Invalid UTF-8 is accepted and compared according to the active C locale.
-pub fn attributes_parse_cstr(input: &CStr) -> Option<i32> {
+pub(crate) fn attributes_parse_cstr(input: &CStr) -> Option<i32> {
     attributes_parse(input.to_bytes())
 }
 
@@ -85,7 +85,7 @@ fn attributes_format_len(attr: i32) -> usize {
 /// The returned length excludes the trailing NUL. If `output` is too small,
 /// this function returns `None` without modifying it. The output order is the
 /// same as [`attributes_format`].
-pub fn attributes_format_into(attr: i32, output: &mut [u8]) -> Option<usize> {
+pub(crate) fn attributes_format_into(attr: i32, output: &mut [u8]) -> Option<usize> {
     let required = attributes_format_len(attr);
     if output.len() <= required {
         return None;
@@ -113,7 +113,7 @@ pub fn attributes_format_into(attr: i32, output: &mut [u8]) -> Option<usize> {
 }
 
 /// Owned canonical text; later formatting calls cannot invalidate this result.
-pub fn attributes_format(attr: i32) -> CString {
+pub(crate) fn attributes_format(attr: i32) -> CString {
     let mut bytes = vec![0; attributes_format_len(attr) + 1];
     let written = attributes_format_into(attr, &mut bytes).expect("sized attribute buffer");
     bytes.truncate(written + 1);

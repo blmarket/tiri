@@ -44,7 +44,7 @@ use std::ffi::{CStr, CString};
 use std::rc::{Rc, Weak};
 
 #[repr(C)]
-pub struct window_buffer_modedata {
+pub(crate) struct window_buffer_modedata {
     pub wp: Weak<RefCell<window_pane>>,
     pub fs: Target,
     pub data: Option<std::rc::Rc<std::cell::RefCell<mode_tree_data>>>,
@@ -63,21 +63,21 @@ impl window_buffer_modedata {
 
 #[repr(C)]
 #[derive(Clone)]
-pub struct window_buffer_itemdata {
+pub(crate) struct window_buffer_itemdata {
     pub name: std::ffi::CString,
     pub order: u_int,
     pub size: size_t,
 }
 
-pub struct window_buffer_editdata {
+pub(crate) struct window_buffer_editdata {
     pub wp_id: u_int,
     pub name: Option<::std::ffi::CString>,
     pub pb: refbox::Weak<paste_buffer>,
 }
 
-pub const WINDOW_BUFFER_DEFAULT_COMMAND: &std::ffi::CStr = c"paste-buffer -p -b '%%'";
-pub const WINDOW_BUFFER_DEFAULT_FORMAT: &CStr = c"#{t/p:buffer_created}: #{buffer_sample}";
-pub const WINDOW_BUFFER_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
+pub(crate) const WINDOW_BUFFER_DEFAULT_COMMAND: &std::ffi::CStr = c"paste-buffer -p -b '%%'";
+pub(crate) const WINDOW_BUFFER_DEFAULT_FORMAT: &CStr = c"#{t/p:buffer_created}: #{buffer_sample}";
+pub(crate) const WINDOW_BUFFER_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
     c"#{?#{e|<:#{line},10},#{line},#{e|<:#{line},36},M-#{a:#{e|+:97,#{e|-:#{line},10}}}}";
 static window_buffer_menu_items: [menu_item<'static>; 11] = [
     menu_item {

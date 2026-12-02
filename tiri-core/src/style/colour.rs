@@ -12,7 +12,7 @@ use crate::tty::{TERM_256COLOURS, TERM_RGBCOLOURS};
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct C2RustUnnamed_36 {
+pub(crate) struct C2RustUnnamed_36 {
     pub name: &'static ::std::ffi::CStr,
     pub dark_option: &'static ::std::ffi::CStr,
     pub light_option: &'static ::std::ffi::CStr,
@@ -20,7 +20,7 @@ pub struct C2RustUnnamed_36 {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct C2RustUnnamed_37 {
+pub(crate) struct C2RustUnnamed_37 {
     pub name: &'static ::std::ffi::CStr,
     pub c: ::core::ffi::c_int,
 }
@@ -86,7 +86,7 @@ const colour_theme_table: [C2RustUnnamed_36; 10] = [
         terminal_colour: 5 as ::core::ffi::c_int,
     },
 ];
-pub fn colour_theme_option(n: u_int, theme: client_theme) -> Option<&'static std::ffi::CStr> {
+pub(crate) fn colour_theme_option(n: u_int, theme: client_theme) -> Option<&'static std::ffi::CStr> {
     let entry = colour_theme_table.get(n as usize)?;
     Some(if theme == THEME_LIGHT {
         entry.light_option
@@ -94,7 +94,7 @@ pub fn colour_theme_option(n: u_int, theme: client_theme) -> Option<&'static std
         entry.dark_option
     })
 }
-pub fn colour_theme_terminal_colour(mut n: u_int) -> ::core::ffi::c_int {
+pub(crate) fn colour_theme_terminal_colour(mut n: u_int) -> ::core::ffi::c_int {
     if n as usize
         >= (::core::mem::size_of::<[C2RustUnnamed_36; 10]>() as usize)
             .wrapping_div(::core::mem::size_of::<C2RustUnnamed_36>() as usize)
@@ -122,7 +122,7 @@ fn colour_to_6cube(mut v: ::core::ffi::c_int) -> ::core::ffi::c_int {
     }
     (v - 35 as ::core::ffi::c_int) / 40 as ::core::ffi::c_int
 }
-pub fn colour_find_rgb(mut r: u_char, mut g: u_char, mut b: u_char) -> ::core::ffi::c_int {
+pub(crate) fn colour_find_rgb(mut r: u_char, mut g: u_char, mut b: u_char) -> ::core::ffi::c_int {
     const q2c: [::core::ffi::c_int; 6] = [
         0 as ::core::ffi::c_int,
         0x5f as ::core::ffi::c_int,
@@ -192,20 +192,20 @@ pub fn colour_find_rgb(mut r: u_char, mut g: u_char, mut b: u_char) -> ::core::f
     }
     idx | COLOUR_FLAG_256
 }
-pub fn colour_join_rgb(mut r: u_char, mut g: u_char, mut b: u_char) -> ::core::ffi::c_int {
+pub(crate) fn colour_join_rgb(mut r: u_char, mut g: u_char, mut b: u_char) -> ::core::ffi::c_int {
     (r as ::core::ffi::c_int & 0xff as ::core::ffi::c_int) << 16 as ::core::ffi::c_int
         | (g as ::core::ffi::c_int & 0xff as ::core::ffi::c_int) << 8 as ::core::ffi::c_int
         | b as ::core::ffi::c_int & 0xff as ::core::ffi::c_int
         | COLOUR_FLAG_RGB
 }
-pub fn colour_split_rgb(colour: i32) -> (u_char, u_char, u_char) {
+pub(crate) fn colour_split_rgb(colour: i32) -> (u_char, u_char, u_char) {
     (
         (colour >> 16 & 0xff) as u_char,
         (colour >> 8 & 0xff) as u_char,
         (colour & 0xff) as u_char,
     )
 }
-pub fn colour_force_rgb(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
+pub(crate) fn colour_force_rgb(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
     if c & COLOUR_FLAG_RGB != 0 {
         return c;
     }
@@ -220,7 +220,7 @@ pub fn colour_force_rgb(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
     }
     -(1 as ::core::ffi::c_int)
 }
-pub fn colour_dim(mut c: ::core::ffi::c_int, mut dim: u_int) -> ::core::ffi::c_int {
+pub(crate) fn colour_dim(mut c: ::core::ffi::c_int, mut dim: u_int) -> ::core::ffi::c_int {
     let mut r: u_char = 0;
     let mut g: u_char = 0;
     let mut b: u_char = 0;
@@ -300,7 +300,7 @@ fn copy_colour_text(output: &mut [u8], text: &[u8]) -> Option<usize> {
 /// The returned length excludes the trailing NUL. If `output` is too small,
 /// this function returns `None` without modifying it. Formatting precedence is
 /// sentinel, theme, RGB, indexed, then basic/bright colour.
-pub fn colour_format_into(c: i32, output: &mut [u8]) -> Option<usize> {
+pub(crate) fn colour_format_into(c: i32, output: &mut [u8]) -> Option<usize> {
     if c == -1 {
         return copy_colour_text(output, b"none");
     }
@@ -355,7 +355,7 @@ pub fn colour_format_into(c: i32, output: &mut [u8]) -> Option<usize> {
 }
 
 /// Owned canonical colour text. Results remain valid across subsequent calls.
-pub fn colour_format(c: i32) -> std::ffi::CString {
+pub(crate) fn colour_format(c: i32) -> std::ffi::CString {
     let mut bytes = [0_u8; 32];
     let written = colour_format_into(c, &mut bytes).expect("sized colour buffer");
     std::ffi::CString::from_vec_with_nul(bytes[..=written].to_vec())
@@ -398,7 +398,7 @@ pub(crate) fn colour_format_escape_resolved(
 }
 
 /// Return owned SGR text through the retained client, or default capabilities.
-pub fn colour_format_escape_for_client(
+pub(crate) fn colour_format_escape_for_client(
     client: Option<&ClientRef>,
     mut colour: i32,
     background: bool,
@@ -412,7 +412,7 @@ pub fn colour_format_escape_for_client(
     colour_format_escape_resolved(colour, background, TERM_256COLOURS | TERM_RGBCOLOURS)
 }
 
-pub fn colour_totheme(mut c: ::core::ffi::c_int) -> client_theme {
+pub(crate) fn colour_totheme(mut c: ::core::ffi::c_int) -> client_theme {
     let mut r: ::core::ffi::c_int = 0;
     let mut g: ::core::ffi::c_int = 0;
     let mut b: ::core::ffi::c_int = 0;
@@ -557,7 +557,7 @@ fn colour_fromstring_impl(input: &std::ffi::CStr) -> ::core::ffi::c_int {
     }
     colour_byname_impl(input)
 }
-pub fn colour_256toRGB(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
+pub(crate) fn colour_256toRGB(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
     const RGB_TABLE: [::core::ffi::c_int; 256] = [
         0 as ::core::ffi::c_int,
         0x800000 as ::core::ffi::c_int,
@@ -818,7 +818,7 @@ pub fn colour_256toRGB(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
     ];
     RGB_TABLE[(c & 0xff as ::core::ffi::c_int) as usize] | COLOUR_FLAG_RGB
 }
-pub fn colour_256to16(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
+pub(crate) fn colour_256to16(mut c: ::core::ffi::c_int) -> ::core::ffi::c_int {
     const ANSI_TABLE: [::core::ffi::c_char; 256] = [
         0 as ::core::ffi::c_int as ::core::ffi::c_char,
         1 as ::core::ffi::c_int as ::core::ffi::c_char,
@@ -3504,7 +3504,7 @@ fn colour_parseX11_impl(input: &std::ffi::CStr) -> ::core::ffi::c_int {
     let copy = std::ffi::CString::new(trimmed).expect("trimmed C string contains NUL");
     colour_byname_impl(&copy)
 }
-pub fn colour_palette_init(p: &mut colour_palette) {
+pub(crate) fn colour_palette_init(p: &mut colour_palette) {
     *p = colour_palette {
         fg: 8,
         bg: 8,
@@ -3512,14 +3512,14 @@ pub fn colour_palette_init(p: &mut colour_palette) {
         default_palette: None,
     };
 }
-pub fn colour_palette_clear(p: Option<&mut colour_palette>) {
+pub(crate) fn colour_palette_clear(p: Option<&mut colour_palette>) {
     if let Some(p) = p {
         p.fg = 8;
         p.bg = 8;
         p.palette = None;
     }
 }
-pub fn colour_palette_get(
+pub(crate) fn colour_palette_get(
     p: Option<&colour_palette>,
     mut n: ::core::ffi::c_int,
 ) -> ::core::ffi::c_int {
@@ -3544,7 +3544,7 @@ pub fn colour_palette_get(
         .or_else(|| lookup(&p.default_palette))
         .unwrap_or(-1)
 }
-pub fn colour_palette_set(
+pub(crate) fn colour_palette_set(
     p: Option<&mut colour_palette>,
     n: ::core::ffi::c_int,
     c: ::core::ffi::c_int,
@@ -3559,7 +3559,7 @@ pub fn colour_palette_set(
     palette[n as usize] = c;
     1
 }
-pub fn colour_palette_from_option(p: Option<&mut colour_palette>, scope: &OptionsScope) {
+pub(crate) fn colour_palette_from_option(p: Option<&mut colour_palette>, scope: &OptionsScope) {
     let Some(p) = p else {
         return;
     };
@@ -3591,20 +3591,20 @@ pub fn colour_palette_from_option(p: Option<&mut colour_palette>, scope: &Option
 }
 
 /// Bounded C string entry point.
-pub fn colour_parse_cstr(input: &std::ffi::CStr) -> Option<i32> {
+pub(crate) fn colour_parse_cstr(input: &std::ffi::CStr) -> Option<i32> {
     let value = colour_fromstring_impl(input);
     (value != -1).then_some(value)
 }
 
 /// Bounded C string entry point.
-pub fn colour_parse_x11_cstr(input: &std::ffi::CStr) -> Option<i32> {
+pub(crate) fn colour_parse_x11_cstr(input: &std::ffi::CStr) -> Option<i32> {
     let value = colour_parseX11_impl(input);
     (value != -1).then_some(value)
 }
 
 /// Application logging adapter; the bounded parser itself has no logging side effects.
 /// Call on the application thread, where the global debug log is managed.
-pub fn colour_parse_x11_logged(input: &std::ffi::CStr) -> Option<i32> {
+pub(crate) fn colour_parse_x11_logged(input: &std::ffi::CStr) -> Option<i32> {
     let value = colour_parse_x11_cstr(input);
     let formatted = colour_format(value.unwrap_or(-1));
     crate::log::log_debug(format_args!(

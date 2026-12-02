@@ -49,7 +49,7 @@ use std::ffi::{CStr, CString};
 use std::rc::{Rc, Weak};
 
 #[repr(C)]
-pub struct window_client_modedata {
+pub(crate) struct window_client_modedata {
     pub wp: Weak<RefCell<window_pane>>,
     pub data: Option<std::rc::Rc<std::cell::RefCell<mode_tree_data>>>,
     pub format: CString,
@@ -67,7 +67,7 @@ impl window_client_modedata {
 }
 
 #[derive(Clone)]
-pub struct window_client_itemdata {
+pub(crate) struct window_client_itemdata {
     c: Option<ClientRef>,
     pub ttyname: CString,
 }
@@ -85,10 +85,10 @@ impl window_client_itemdata {
     }
 }
 
-pub const WINDOW_CLIENT_DEFAULT_COMMAND: &std::ffi::CStr = c"detach-client -t '%%'";
-pub const WINDOW_CLIENT_DEFAULT_FORMAT: &CStr =
+pub(crate) const WINDOW_CLIENT_DEFAULT_COMMAND: &std::ffi::CStr = c"detach-client -t '%%'";
+pub(crate) const WINDOW_CLIENT_DEFAULT_FORMAT: &CStr =
     c"#[fg=themelightgrey]#{t/p:client_activity}: session #[default]#{session_name}";
-pub const WINDOW_CLIENT_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
+pub(crate) const WINDOW_CLIENT_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
     c"#{?#{e|<:#{line},10},#{line},#{e|<:#{line},36},M-#{a:#{e|+:97,#{e|-:#{line},10}}}}";
 const window_client_info_lines: [&CStr; 23] = [
     c"#[fg=themelightgrey]Client Name   #[#{E:tree-mode-border-style},acs]x#[default] #{client_name} #[fg=themelightgrey]#[fg=themelightgrey](PID #{client_pid})#[default]",

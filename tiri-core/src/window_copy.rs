@@ -80,7 +80,7 @@ use std::time::Duration;
 use tiri_sys::regex::{CompiledRegex, RegexMatch, RegexStorage};
 
 #[repr(C)]
-pub struct window_copy_mode_data {
+pub(crate) struct window_copy_mode_data {
     /// Separate cell so a redraw can write it while reading the rest of the
     /// payload through a shared borrow.
     pub screen: std::cell::RefCell<screen>,
@@ -275,36 +275,36 @@ mod separator_snapshot_tests {
         assert_eq!(window_copy_separators(&data), Some(c"original"));
     }
 }
-pub type C2RustUnnamed_42 = ::core::ffi::c_uint;
-pub const RECENTRE_BOTTOM: C2RustUnnamed_42 = 2;
-pub const RECENTRE_MIDDLE: C2RustUnnamed_42 = 1;
-pub const RECENTRE_TOP: C2RustUnnamed_42 = 0;
-pub type C2RustUnnamed_43 = ::core::ffi::c_uint;
-pub const SEL_LINE: C2RustUnnamed_43 = 2;
-pub const SEL_WORD: C2RustUnnamed_43 = 1;
-pub const SEL_CHAR: C2RustUnnamed_43 = 0;
-pub type C2RustUnnamed_44 = ::core::ffi::c_uint;
-pub const LINE_SEL_RIGHT_LEFT: C2RustUnnamed_44 = 2;
-pub const LINE_SEL_LEFT_RIGHT: C2RustUnnamed_44 = 1;
-pub const LINE_SEL_NONE: C2RustUnnamed_44 = 0;
-pub type C2RustUnnamed_45 = ::core::ffi::c_uint;
-pub const CURSORDRAG_SEL: C2RustUnnamed_45 = 2;
-pub const CURSORDRAG_ENDSEL: C2RustUnnamed_45 = 1;
-pub const CURSORDRAG_NONE: C2RustUnnamed_45 = 0;
-pub const WINDOW_COPY_LINE_NUMBERS_OFF: window_copy_line_numbers = 0;
-pub const WINDOW_COPY_LINE_NUMBERS_DEFAULT: window_copy_line_numbers = 1;
-pub const WINDOW_COPY_LINE_NUMBERS_HYBRID: window_copy_line_numbers = 4;
-pub const WINDOW_COPY_LINE_NUMBERS_ABSOLUTE: window_copy_line_numbers = 2;
-pub const WINDOW_COPY_CMD_MOVE: window_copy_cmd_action = 1;
-pub type window_copy_cmd_action = ::core::ffi::c_uint;
-pub const WINDOW_COPY_CMD_CANCEL: window_copy_cmd_action = 3;
-pub const WINDOW_COPY_CMD_REDRAW: window_copy_cmd_action = 2;
-pub const WINDOW_COPY_CMD_NOTHING: window_copy_cmd_action = 0;
-pub const WINDOW_COPY_CMD_CLEAR_NEVER: window_copy_cmd_clear = 1;
-pub type window_copy_cmd_clear = ::core::ffi::c_uint;
-pub const WINDOW_COPY_CMD_CLEAR_EMACS_ONLY: window_copy_cmd_clear = 2;
-pub const WINDOW_COPY_CMD_CLEAR_ALWAYS: window_copy_cmd_clear = 0;
-pub struct window_copy_cmd_state<'a> {
+pub(crate) type C2RustUnnamed_42 = ::core::ffi::c_uint;
+pub(crate) const RECENTRE_BOTTOM: C2RustUnnamed_42 = 2;
+pub(crate) const RECENTRE_MIDDLE: C2RustUnnamed_42 = 1;
+pub(crate) const RECENTRE_TOP: C2RustUnnamed_42 = 0;
+pub(crate) type C2RustUnnamed_43 = ::core::ffi::c_uint;
+pub(crate) const SEL_LINE: C2RustUnnamed_43 = 2;
+pub(crate) const SEL_WORD: C2RustUnnamed_43 = 1;
+pub(crate) const SEL_CHAR: C2RustUnnamed_43 = 0;
+pub(crate) type C2RustUnnamed_44 = ::core::ffi::c_uint;
+pub(crate) const LINE_SEL_RIGHT_LEFT: C2RustUnnamed_44 = 2;
+pub(crate) const LINE_SEL_LEFT_RIGHT: C2RustUnnamed_44 = 1;
+pub(crate) const LINE_SEL_NONE: C2RustUnnamed_44 = 0;
+pub(crate) type C2RustUnnamed_45 = ::core::ffi::c_uint;
+pub(crate) const CURSORDRAG_SEL: C2RustUnnamed_45 = 2;
+pub(crate) const CURSORDRAG_ENDSEL: C2RustUnnamed_45 = 1;
+pub(crate) const CURSORDRAG_NONE: C2RustUnnamed_45 = 0;
+pub(crate) const WINDOW_COPY_LINE_NUMBERS_OFF: window_copy_line_numbers = 0;
+pub(crate) const WINDOW_COPY_LINE_NUMBERS_DEFAULT: window_copy_line_numbers = 1;
+pub(crate) const WINDOW_COPY_LINE_NUMBERS_HYBRID: window_copy_line_numbers = 4;
+pub(crate) const WINDOW_COPY_LINE_NUMBERS_ABSOLUTE: window_copy_line_numbers = 2;
+pub(crate) const WINDOW_COPY_CMD_MOVE: window_copy_cmd_action = 1;
+pub(crate) type window_copy_cmd_action = ::core::ffi::c_uint;
+pub(crate) const WINDOW_COPY_CMD_CANCEL: window_copy_cmd_action = 3;
+pub(crate) const WINDOW_COPY_CMD_REDRAW: window_copy_cmd_action = 2;
+pub(crate) const WINDOW_COPY_CMD_NOTHING: window_copy_cmd_action = 0;
+pub(crate) const WINDOW_COPY_CMD_CLEAR_NEVER: window_copy_cmd_clear = 1;
+pub(crate) type window_copy_cmd_clear = ::core::ffi::c_uint;
+pub(crate) const WINDOW_COPY_CMD_CLEAR_EMACS_ONLY: window_copy_cmd_clear = 2;
+pub(crate) const WINDOW_COPY_CMD_CLEAR_ALWAYS: window_copy_cmd_clear = 0;
+pub(crate) struct window_copy_cmd_state<'a> {
     pub wme: refbox::Weak<window_mode_entry>,
     pub format_search: bool,
     pub wargs: Option<Box<args>>,
@@ -339,30 +339,30 @@ impl window_copy_cmd_state<'_> {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct C2RustUnnamed_46 {
+pub(crate) struct C2RustUnnamed_46 {
     pub command: &'static CStr,
     pub args: args_parse,
     pub flags: ::core::ffi::c_int,
     pub clear: window_copy_cmd_clear,
     pub f: Option<fn(&mut window_copy_cmd_state) -> window_copy_cmd_action>,
 }
-pub const WINDOW_COPY_REL_POS_ON_SCREEN: C2RustUnnamed_50 = 1;
-pub const WINDOW_COPY_REL_POS_BELOW: C2RustUnnamed_50 = 2;
-pub const WINDOW_COPY_REL_POS_ABOVE: C2RustUnnamed_50 = 0;
-pub const WINDOW_COPY_SEARCHDOWN: C2RustUnnamed_49 = 2;
-pub const WINDOW_COPY_SEARCHUP: C2RustUnnamed_49 = 1;
-pub const BOTTOM: C2RustUnnamed_48 = 2;
-pub const TOP: C2RustUnnamed_48 = 1;
-pub const MIDDLE: C2RustUnnamed_48 = 0;
-pub type C2RustUnnamed_48 = ::core::ffi::c_uint;
-pub const WINDOW_COPY_JUMPTOFORWARD: C2RustUnnamed_49 = 5;
-pub const WINDOW_COPY_JUMPTOBACKWARD: C2RustUnnamed_49 = 6;
-pub const WINDOW_COPY_JUMPBACKWARD: C2RustUnnamed_49 = 4;
-pub const WINDOW_COPY_JUMPFORWARD: C2RustUnnamed_49 = 3;
-pub const WINDOW_COPY_OFF: C2RustUnnamed_49 = 0;
-pub type C2RustUnnamed_49 = ::core::ffi::c_uint;
-pub type C2RustUnnamed_50 = ::core::ffi::c_uint;
-pub type window_copy_line_numbers = ::core::ffi::c_uint;
+pub(crate) const WINDOW_COPY_REL_POS_ON_SCREEN: C2RustUnnamed_50 = 1;
+pub(crate) const WINDOW_COPY_REL_POS_BELOW: C2RustUnnamed_50 = 2;
+pub(crate) const WINDOW_COPY_REL_POS_ABOVE: C2RustUnnamed_50 = 0;
+pub(crate) const WINDOW_COPY_SEARCHDOWN: C2RustUnnamed_49 = 2;
+pub(crate) const WINDOW_COPY_SEARCHUP: C2RustUnnamed_49 = 1;
+pub(crate) const BOTTOM: C2RustUnnamed_48 = 2;
+pub(crate) const TOP: C2RustUnnamed_48 = 1;
+pub(crate) const MIDDLE: C2RustUnnamed_48 = 0;
+pub(crate) type C2RustUnnamed_48 = ::core::ffi::c_uint;
+pub(crate) const WINDOW_COPY_JUMPTOFORWARD: C2RustUnnamed_49 = 5;
+pub(crate) const WINDOW_COPY_JUMPTOBACKWARD: C2RustUnnamed_49 = 6;
+pub(crate) const WINDOW_COPY_JUMPBACKWARD: C2RustUnnamed_49 = 4;
+pub(crate) const WINDOW_COPY_JUMPFORWARD: C2RustUnnamed_49 = 3;
+pub(crate) const WINDOW_COPY_OFF: C2RustUnnamed_49 = 0;
+pub(crate) type C2RustUnnamed_49 = ::core::ffi::c_uint;
+pub(crate) type C2RustUnnamed_50 = ::core::ffi::c_uint;
+pub(crate) type window_copy_line_numbers = ::core::ffi::c_uint;
 
 use ::libc::REG_NOTBOL;
 pub static window_copy_mode: window_mode = {
@@ -401,11 +401,11 @@ pub static window_view_mode: window_mode = {
         display_screen: Some(window_copy_display_screen),
     }
 };
-pub const WINDOW_COPY_SEARCH_TIMEOUT: ::core::ffi::c_int = 10000 as ::core::ffi::c_int;
-pub const WINDOW_COPY_SEARCH_ALL_TIMEOUT: ::core::ffi::c_int = 200 as ::core::ffi::c_int;
-pub const WINDOW_COPY_SEARCH_MAX_LINE: ::core::ffi::c_int = 2000 as ::core::ffi::c_int;
-pub const WINDOW_COPY_DRAG_REPEAT_TIME: ::core::ffi::c_int = 50000 as ::core::ffi::c_int;
-pub const WINDOW_COPY_REFRESH_INTERVAL: ::core::ffi::c_int = 50000 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_SEARCH_TIMEOUT: ::core::ffi::c_int = 10000 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_SEARCH_ALL_TIMEOUT: ::core::ffi::c_int = 200 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_SEARCH_MAX_LINE: ::core::ffi::c_int = 2000 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_DRAG_REPEAT_TIME: ::core::ffi::c_int = 50000 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_REFRESH_INTERVAL: ::core::ffi::c_int = 50000 as ::core::ffi::c_int;
 fn window_copy_timer(
     observer: refbox::Weak<window_mode_entry>,
     delay: Duration,
@@ -5061,7 +5061,7 @@ static window_copy_cmd_table: [C2RustUnnamed_46; 99] = {
         },
     ]
 };
-pub const WINDOW_COPY_CMD_FLAG_READONLY: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const WINDOW_COPY_CMD_FLAG_READONLY: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 fn window_copy_command(
     wme: refbox::Weak<window_mode_entry>,
     client_owner: Option<&ClientRef>,
@@ -7061,7 +7061,7 @@ fn window_copy_set_line_numbers1(
     }
     window_copy_redraw_screen(wme.clone());
 }
-pub fn window_copy_get_current_offset(
+pub(crate) fn window_copy_get_current_offset(
     pane: &std::rc::Rc<std::cell::RefCell<window_pane>>,
 ) -> Option<(u_int, u_int)> {
     let entry = pane.mode_entry();

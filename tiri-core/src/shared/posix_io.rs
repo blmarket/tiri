@@ -7,6 +7,6 @@ pub use ::libc::{
 
 pub const WAIT_ANY: ::libc::pid_t = -1;
 
-pub const _PATH_BSHELL: &std::ffi::CStr = c"/bin/sh";
+pub(crate) const _PATH_BSHELL: &std::ffi::CStr = c"/bin/sh";
 
-pub const _PATH_DEVNULL: &std::ffi::CStr = c"/dev/null";
+pub(crate) const _PATH_DEVNULL: &std::ffi::CStr = c"/dev/null";

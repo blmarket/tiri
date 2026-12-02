@@ -75,7 +75,7 @@ pub fn winlink_find_by_index(wwl: &winlinks, idx: ::core::ffi::c_int) -> refbox:
         .map_or(refbox::Weak::new(), |owner| owner.downgrade())
 }
 
-pub fn winlink_find_by_window_id(wwl: &winlinks, mut id: u_int) -> refbox::Weak<winlink> {
+pub(crate) fn winlink_find_by_window_id(wwl: &winlinks, mut id: u_int) -> refbox::Weak<winlink> {
     let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     wl = winlinks_minmax(wwl, RB_NEGINF);
     while wl.is_alive() {
@@ -106,19 +106,19 @@ fn winlink_next_index(wwl: &winlinks, mut idx: ::core::ffi::c_int) -> ::core::ff
     -(1 as ::core::ffi::c_int)
 }
 
-pub fn winlink_count(wwl: &winlinks) -> u_int {
+pub(crate) fn winlink_count(wwl: &winlinks) -> u_int {
     wwl.try_borrow_mut()
         .expect("winlink index already borrowed")
         .len() as u_int
 }
 
-pub fn winlinks_is_empty(wwl: &winlinks) -> bool {
+pub(crate) fn winlinks_is_empty(wwl: &winlinks) -> bool {
     wwl.try_borrow_mut()
         .expect("winlink index already borrowed")
         .is_empty()
 }
 
-pub fn winlink_add(wwl: &winlinks, mut idx: ::core::ffi::c_int) -> refbox::Weak<winlink> {
+pub(crate) fn winlink_add(wwl: &winlinks, mut idx: ::core::ffi::c_int) -> refbox::Weak<winlink> {
     let mut wl: refbox::Weak<winlink> = refbox::Weak::new();
     if idx < 0 as ::core::ffi::c_int {
         idx = winlink_next_index(wwl, -(idx + 1));
@@ -162,7 +162,7 @@ fn winlink_release_window(wl: refbox::Weak<winlink>) {
     assert!(previous.is_some(), "winlink window reference");
 }
 
-pub fn winlink_set_window(wl: refbox::Weak<winlink>, w_owner: &WindowRef) {
+pub(crate) fn winlink_set_window(wl: refbox::Weak<winlink>, w_owner: &WindowRef) {
     let previous = winlink_window(&wl);
     if let Some(previous) = previous {
         previous.remove_winlink(wl.clone());
@@ -172,7 +172,7 @@ pub fn winlink_set_window(wl: refbox::Weak<winlink>, w_owner: &WindowRef) {
     w_owner.add_winlink(wl);
 }
 
-pub fn winlink_remove(wl: refbox::Weak<winlink>) {
+pub(crate) fn winlink_remove(wl: refbox::Weak<winlink>) {
     let session_owner = wl.try_borrow().expect("live winlink").session.upgrade();
     if let Some(session_owner) = session_owner {
         session_owner.forget_winlink(wl.clone());
@@ -217,7 +217,7 @@ pub fn winlink_next(wl: &refbox::Weak<winlink>) -> refbox::Weak<winlink> {
     winlinks_next(&wl.try_borrow().expect("live winlink"))
 }
 
-pub fn winlink_previous(wl: &refbox::Weak<winlink>) -> refbox::Weak<winlink> {
+pub(crate) fn winlink_previous(wl: &refbox::Weak<winlink>) -> refbox::Weak<winlink> {
     winlinks_prev(&wl.try_borrow().expect("live winlink"))
 }
 
@@ -279,7 +279,7 @@ fn winlink_weak(wl: refbox::Weak<winlink>) -> refbox::Weak<winlink> {
 
 /// Move the owner between keys without invalidating the winlink or its observers.
 /// The caller must supply a live member of `head` and an unused destination index.
-pub fn winlinks_reindex(head: &winlinks, wl: refbox::Weak<winlink>, idx: i32) {
+pub(crate) fn winlinks_reindex(head: &winlinks, wl: refbox::Weak<winlink>, idx: i32) {
     let owner = head;
     let mut map = owner
         .try_borrow_mut()
@@ -304,7 +304,7 @@ pub fn winlinks_reindex(head: &winlinks, wl: refbox::Weak<winlink>, idx: i32) {
     map.insert(idx, owner);
 }
 
-pub fn winlink_stack_push(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
+pub(crate) fn winlink_stack_push(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
     if !wl.is_alive() {
         return;
     }
@@ -313,7 +313,7 @@ pub fn winlink_stack_push(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) 
     stack.push_front(weak);
 }
 
-pub fn winlink_stack_remove(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
+pub(crate) fn winlink_stack_remove(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
     if !wl.is_alive() {
         return;
     }
@@ -321,12 +321,12 @@ pub fn winlink_stack_remove(stack: &mut winlink_stack, wl: refbox::Weak<winlink>
 }
 
 /// Append while rebuilding a session's saved visit order.
-pub fn winlink_stack_append(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
+pub(crate) fn winlink_stack_append(stack: &mut winlink_stack, wl: refbox::Weak<winlink>) {
     let weak = winlink_weak(wl.clone());
     stack.push_back(weak);
 }
 
-pub fn winlink_stack_indices(stack: &winlink_stack) -> Vec<::core::ffi::c_int> {
+pub(crate) fn winlink_stack_indices(stack: &winlink_stack) -> Vec<::core::ffi::c_int> {
     let storage = &stack;
     storage
         .iter()
@@ -340,11 +340,11 @@ pub fn winlink_stack_indices(stack: &winlink_stack) -> Vec<::core::ffi::c_int> {
         .collect()
 }
 
-pub fn winlink_stack_first(stack: &winlink_stack) -> refbox::Weak<winlink> {
+pub(crate) fn winlink_stack_first(stack: &winlink_stack) -> refbox::Weak<winlink> {
     stack.front().cloned().unwrap_or_default()
 }
 
-pub fn winlink_stack_next(
+pub(crate) fn winlink_stack_next(
     stack: &winlink_stack,
     wl: refbox::Weak<winlink>,
 ) -> refbox::Weak<winlink> {
@@ -355,7 +355,7 @@ pub fn winlink_stack_next(
     queue.get(position + 1).cloned().unwrap_or_default()
 }
 
-pub fn winlink_clear_flags(mut wl: refbox::Weak<winlink>) {
+pub(crate) fn winlink_clear_flags(mut wl: refbox::Weak<winlink>) {
     let window = winlink_window(&wl).expect("linked window");
     window.clear_alert_flags();
     let mut cursor = window.next_winlink(None);

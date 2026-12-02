@@ -51,8 +51,8 @@ use crate::shared::window::{
     windows, winlink, WINDOW_ACTIVITY, WINLINK_ACTIVITY, WINLINK_BELL, WINLINK_SILENCE,
 };
 
-pub const DEFAULT_XPIXEL: ::core::ffi::c_int = 16 as ::core::ffi::c_int;
-pub const DEFAULT_YPIXEL: ::core::ffi::c_int = 32 as ::core::ffi::c_int;
+pub(crate) const DEFAULT_XPIXEL: ::core::ffi::c_int = 16 as ::core::ffi::c_int;
+pub(crate) const DEFAULT_YPIXEL: ::core::ffi::c_int = 32 as ::core::ffi::c_int;
 thread_local! {
     static WINDOWS: std::cell::RefCell<windows> = const {
         std::cell::RefCell::new(windows {
@@ -832,7 +832,7 @@ fn window_destroy_panes(window: &WindowRef) {
         pane.destroy();
     }
 }
-pub fn window_printable_flags(mut wl: refbox::Weak<winlink>, escape: bool) -> std::ffi::CString {
+pub(crate) fn window_printable_flags(mut wl: refbox::Weak<winlink>, escape: bool) -> std::ffi::CString {
     let session_owner = wl.try_borrow().expect("live winlink").session.upgrade();
     let mut flags = Vec::new();
     if wl.try_borrow().expect("live winlink").flags & WINLINK_ACTIVITY != 0 {

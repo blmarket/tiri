@@ -36,7 +36,7 @@ fn utf8_add_to_width_cache(input: &CStr) {
         }
     }
 }
-pub fn utf8_update_width_cache() {
+pub(crate) fn utf8_update_width_cache() {
     UTF8_WIDTHS
         .lock()
         .expect("UTF-8 width cache poisoned")
@@ -100,7 +100,7 @@ pub fn utf8_from_data(ud: &utf8_data, uc: &mut utf8_char) -> utf8_state {
     UTF8_ERROR
 }
 
-pub fn utf8_to_data(uc: utf8_char, ud: &mut utf8_data) {
+pub(crate) fn utf8_to_data(uc: utf8_char, ud: &mut utf8_data) {
     *ud = utf8_data::default();
     ud.have = ((uc >> 24) & 0x1f) as u_char;
     ud.size = ud.have;
@@ -126,7 +126,7 @@ pub fn utf8_to_data(uc: utf8_char, ud: &mut utf8_data) {
         log_bytes(&ud.data[..ud.size as usize]),
     ));
 }
-pub fn utf8_build_one(mut ch: u_char) -> utf8_char {
+pub(crate) fn utf8_build_one(mut ch: u_char) -> utf8_char {
     (1 as ::core::ffi::c_int as utf8_char) << 24 as ::core::ffi::c_int
         | (1 as ::core::ffi::c_int as utf8_char).wrapping_add(1 as utf8_char)
             << 29 as ::core::ffi::c_int
@@ -289,7 +289,7 @@ pub fn utf8_append(ud: &mut utf8_data, ch: u_char) -> utf8_state {
         _ => UTF8_MORE,
     }
 }
-pub fn utf8_strvis(dst: &mut [u8], src: &[u8], flag: i32) -> usize {
+pub(crate) fn utf8_strvis(dst: &mut [u8], src: &[u8], flag: i32) -> usize {
     let capacity = src
         .len()
         .checked_mul(4)
@@ -361,7 +361,7 @@ pub(crate) fn utf8_stravisx_bytes(src: &[u8], flag: ::core::ffi::c_int) -> Vec<u
     buffer.truncate(escaped_len);
     buffer
 }
-pub fn utf8_isvalid(s: &CStr) -> bool {
+pub(crate) fn utf8_isvalid(s: &CStr) -> bool {
     let bytes = s.to_bytes();
     let mut cell = utf8_data::default();
     let mut offset = 0;
@@ -387,7 +387,7 @@ pub fn utf8_isvalid(s: &CStr) -> bool {
 }
 /// The input is a NUL-terminated C string. The result is ASCII and retains
 /// the old sanitizer's first-NUL view and underscore width for UTF-8 cells.
-pub fn utf8_sanitize_cstring(src: &CStr) -> CString {
+pub(crate) fn utf8_sanitize_cstring(src: &CStr) -> CString {
     let mut dst = Vec::new();
     let mut more: utf8_state = UTF8_MORE;
     let mut ud: utf8_data = utf8_data {
@@ -429,14 +429,14 @@ pub fn utf8_sanitize_cstring(src: &CStr) -> CString {
     }
     CString::new(dst).expect("sanitized bytes contain no interior NUL")
 }
-pub fn utf8_strlen(cells: &[utf8_data]) -> size_t {
+pub(crate) fn utf8_strlen(cells: &[utf8_data]) -> size_t {
     cells
         .iter()
         .position(|cell| cell.size == 0)
         .unwrap_or(cells.len())
 }
 
-pub fn utf8_strwidth(cells: &[utf8_data], n: ssize_t) -> u_int {
+pub(crate) fn utf8_strwidth(cells: &[utf8_data], n: ssize_t) -> u_int {
     let limit = usize::try_from(n).unwrap_or(usize::MAX);
     cells
         .iter()

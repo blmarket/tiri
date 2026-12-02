@@ -22,11 +22,11 @@ fn paste_name_cause(cause: Option<&mut Option<CString>>, prefix: &[u8], name: &C
 }
 
 #[derive(Default)]
-pub struct paste_time_tree {
+pub(crate) struct paste_time_tree {
     entries: std::collections::BTreeMap<std::cmp::Reverse<u_int>, RefBox<paste_buffer>>,
 }
 #[derive(Default)]
-pub struct paste_name_tree {
+pub(crate) struct paste_name_tree {
     entries: std::collections::BTreeMap<CString, Weak<paste_buffer>>,
 }
 
@@ -205,19 +205,19 @@ fn paste_fire_event(
     events_fire(name, ep);
 }
 
-pub fn paste_buffer_name(pb: &paste_buffer) -> &CStr {
+pub(crate) fn paste_buffer_name(pb: &paste_buffer) -> &CStr {
     &pb.name
 }
-pub fn paste_buffer_order(pb: &paste_buffer) -> u_int {
+pub(crate) fn paste_buffer_order(pb: &paste_buffer) -> u_int {
     pb.order
 }
-pub fn paste_buffer_created(pb: &paste_buffer) -> time_t {
+pub(crate) fn paste_buffer_created(pb: &paste_buffer) -> time_t {
     pb.created
 }
 pub fn paste_buffer_data(pb: &paste_buffer) -> Option<&[u8]> {
     pb.data.as_deref()
 }
-pub fn paste_walk(pb: Option<&Weak<paste_buffer>>) -> Option<Weak<paste_buffer>> {
+pub(crate) fn paste_walk(pb: Option<&Weak<paste_buffer>>) -> Option<Weak<paste_buffer>> {
     match pb {
         Some(pb) => paste_time_tree_next_local(&*pb.try_borrow().ok()?),
         None => paste_time_tree_minmax_local(RB_NEGINF),

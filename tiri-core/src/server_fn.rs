@@ -105,7 +105,7 @@ pub fn server_unzoom_window(window: &WindowRef) {
         server_redraw_window(window);
     }
 }
-pub fn server_redraw_window_menu(window_owner: &WindowRef) {
+pub(crate) fn server_redraw_window_menu(window_owner: &WindowRef) {
     let mut next = ClientRegistry::first();
     while let Some(client_owner) = next {
         next = ClientRegistry::next(&client_owner);
@@ -229,7 +229,7 @@ pub fn server_kill_window(owner: WindowRef, mut renumber: ::core::ffi::c_int) {
     recalculate_sizes();
     drop(owner);
 }
-pub fn server_renumber_session(s_owner: &SessionRef) {
+pub(crate) fn server_renumber_session(s_owner: &SessionRef) {
     let s = Some(s_owner.clone());
     let mut sg = refbox::Weak::new();
     if options_get_number(
@@ -340,7 +340,7 @@ pub fn server_unlink_window(s_owner: &SessionRef, mut wl: refbox::Weak<winlink>)
         server_redraw_session_group(s.as_ref().expect("live session"));
     };
 }
-pub fn server_destroy_pane(
+pub(crate) fn server_destroy_pane(
     pane_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,
     mut notify: ::core::ffi::c_int,
 ) {
@@ -458,7 +458,7 @@ pub fn server_destroy_session(source: &SessionRef) {
     }
     recalculate_sizes();
 }
-pub fn server_check_unattached() {
+pub(crate) fn server_check_unattached() {
     let mut s: Option<SessionRef> = None;
     let mut sg = refbox::Weak::new();
     let mut current_block_4: u64;

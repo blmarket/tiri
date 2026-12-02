@@ -36,52 +36,52 @@ use std::rc::{Rc, Weak};
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_read_open {
+pub(crate) struct msg_read_open {
     pub stream: ::core::ffi::c_int,
     pub fd: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_read_data {
+pub(crate) struct msg_read_data {
     pub stream: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_read_done {
+pub(crate) struct msg_read_done {
     pub stream: ::core::ffi::c_int,
     pub error: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_read_cancel {
+pub(crate) struct msg_read_cancel {
     pub stream: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_write_open {
+pub(crate) struct msg_write_open {
     pub stream: ::core::ffi::c_int,
     pub fd: ::core::ffi::c_int,
     pub flags: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_write_data {
+pub(crate) struct msg_write_data {
     pub stream: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_write_ready {
+pub(crate) struct msg_write_ready {
     pub stream: ::core::ffi::c_int,
     pub error: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_write_close {
+pub(crate) struct msg_write_close {
     pub stream: ::core::ffi::c_int,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct msg_write_done {
+pub(crate) struct msg_write_done {
     pub stream: ::core::ffi::c_int,
     pub error: ::core::ffi::c_int,
 }
@@ -100,8 +100,8 @@ int_message! {
     msg_write_done { stream, error }
 }
 
-pub const BEV_EVENT_ERROR: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
-pub const EVBUFFER_ERROR: ::core::ffi::c_int = BEV_EVENT_ERROR;
+pub(crate) const BEV_EVENT_ERROR: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
+pub(crate) const EVBUFFER_ERROR: ::core::ffi::c_int = BEV_EVENT_ERROR;
 
 fn next_file_stream(client_owner: Option<&ClientRef>) -> u_int {
     client_owner.map_or(3, |owner| owner.next_file_stream()) as u_int
@@ -433,7 +433,7 @@ pub fn file_print_buffer(client_owner: Option<&ClientRef>, data: &[u8]) {
         }
     }
 }
-pub fn file_error(
+pub(crate) fn file_error(
     client_owner: Option<&ClientRef>,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) {
@@ -576,7 +576,7 @@ fn file_write_impl(
 
 /// Read `path` for a waiting command. `progress` builds the listener for data
 /// as it arrives, after the file is allocated and before any event.
-pub fn file_read_wait(
+pub(crate) fn file_read_wait(
     client_owner: Option<&ClientRef>,
     path: &CStr,
     progress: impl FnOnce(Weak<RefCell<client_file>>) -> client_file_cb,
@@ -677,7 +677,7 @@ fn file_read_impl(
     file_fire_done(&transfer_owner);
     transfer_owner
 }
-pub fn file_cancel(cf: &mut client_file) {
+pub(crate) fn file_cancel(cf: &mut client_file) {
     let mut msg: msg_read_cancel = msg_read_cancel { stream: 0 };
     log_debug(format_args!("read cancel file {}", { cf.stream }));
     if cf.closed != 0 {
@@ -1165,7 +1165,7 @@ pub fn file_read_cancel(imsg: &imsg) {
     }));
     file_read_error_callback(0, &file_owner);
 }
-pub fn file_write_ready(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
+pub(crate) fn file_write_ready(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     let msglen = imsg.data.len();
     if msglen != ::core::mem::size_of::<msg_write_ready>() {
         return -1;
@@ -1184,7 +1184,7 @@ pub fn file_write_ready(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     }
     0 as ::core::ffi::c_int
 }
-pub fn file_write_done(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
+pub(crate) fn file_write_done(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     let msglen = imsg.data.len();
     if msglen != ::core::mem::size_of::<msg_write_done>() {
         return -1;
@@ -1210,7 +1210,7 @@ pub fn file_write_done(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     file_fire_done(&file_owner);
     0 as ::core::ffi::c_int
 }
-pub fn file_read_data(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
+pub(crate) fn file_read_data(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     let msglen = imsg.data.len();
     if msglen < ::core::mem::size_of::<msg_read_data>() {
         return -1;
@@ -1240,7 +1240,7 @@ pub fn file_read_data(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     }
     0 as ::core::ffi::c_int
 }
-pub fn file_read_done(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
+pub(crate) fn file_read_done(client: &ClientRef, imsg: &imsg) -> ::core::ffi::c_int {
     let msglen = imsg.data.len();
     if msglen != ::core::mem::size_of::<msg_read_done>() {
         return -1;
@@ -1324,7 +1324,7 @@ pub(crate) fn client_files_remove_identity(
     }
 }
 
-pub fn client_files_is_empty(files: &client_files) -> bool {
+pub(crate) fn client_files_is_empty(files: &client_files) -> bool {
     files.is_empty()
 }
 
@@ -1350,7 +1350,7 @@ pub(crate) fn client_files_interrupt(
 /// Snapshot stream order without borrowing an index across callbacks. Weak file
 /// identities do not retain transfers; each yield checks the holder's current
 /// index, so removing or replacing a stream also removes it from traversal.
-pub fn client_files_iter(
+pub(crate) fn client_files_iter(
     files: &client_files,
 ) -> impl std::iter::FusedIterator<Item = Weak<RefCell<client_file>>> {
     let entries: Vec<_> = files.values().map(Rc::downgrade).collect();

@@ -5,10 +5,10 @@ use std::ffi::{CStr, CString};
 use std::io::Write as _;
 use tiri_buffer::SegmentedBuf;
 
-pub const ERROR_CTX_LEN: usize = 8;
+pub(crate) const ERROR_CTX_LEN: usize = 8;
 pub const PARSE_DEPTH_MAX: usize = 200;
 
-pub struct json_parse_ctx<'input, 'cause> {
+pub(crate) struct json_parse_ctx<'input, 'cause> {
     pub input: &'input CStr,
     pub cause: Option<&'cause mut Option<CString>>,
     pub depth: usize,
@@ -29,21 +29,21 @@ impl<'input> json_parse_ctx<'input, '_> {
 }
 
 #[derive(Copy, Clone)]
-pub struct json_token {
+pub(crate) struct json_token {
     pub type_0: json_token_type,
     pub offset: usize,
     pub len: usize,
 }
-pub type json_token_type = u32;
-pub const TOK_EOF: json_token_type = 8;
-pub const TOK_VALUE: json_token_type = 7;
-pub const TOK_QUOTE: json_token_type = 6;
-pub const TOK_COLON: json_token_type = 5;
-pub const TOK_COMMA: json_token_type = 4;
-pub const TOK_CLOSEARRAY: json_token_type = 3;
-pub const TOK_OPENARRAY: json_token_type = 2;
-pub const TOK_CLOSEOBJECT: json_token_type = 1;
-pub const TOK_OPENOBJECT: json_token_type = 0;
+pub(crate) type json_token_type = u32;
+pub(crate) const TOK_EOF: json_token_type = 8;
+pub(crate) const TOK_VALUE: json_token_type = 7;
+pub(crate) const TOK_QUOTE: json_token_type = 6;
+pub(crate) const TOK_COLON: json_token_type = 5;
+pub(crate) const TOK_COMMA: json_token_type = 4;
+pub(crate) const TOK_CLOSEARRAY: json_token_type = 3;
+pub(crate) const TOK_OPENARRAY: json_token_type = 2;
+pub(crate) const TOK_CLOSEOBJECT: json_token_type = 1;
+pub(crate) const TOK_OPENOBJECT: json_token_type = 0;
 
 /// Parse tmux's JSON subset. The returned tree owns its strings and children;
 /// neither the input nor the optional diagnostic output is retained.

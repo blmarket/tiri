@@ -1,7 +1,7 @@
 use std::collections::btree_map;
-use tiri_core::options::{OptionsScope, options, options_empty, options_entry, options_local_entry, options_table};
-use tiri_core::shared::colour::{colour_palette, COLOUR_FLAG_256};
-use tiri_core::style::colour::{
+use crate::options::{OptionsScope, options, options_empty, options_entry, options_local_entry, options_table};
+use crate::shared::colour::{colour_palette, COLOUR_FLAG_256};
+use crate::style::colour::{
     colour_palette_clear, colour_palette_from_option, colour_palette_get, colour_palette_init,
     colour_palette_set,
 };

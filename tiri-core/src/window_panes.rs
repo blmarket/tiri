@@ -52,18 +52,18 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 /// The mode's own pane and session, and the window whose panes it shows.
-pub struct window_panes_source {
+pub(crate) struct window_panes_source {
     pub wp: Weak<RefCell<window_pane>>,
     pub session: SessionWeak,
     pub source_session: u_int,
     pub source_window: u_int,
 }
 
-pub type PanesAction =
+pub(crate) type PanesAction =
     Box<dyn FnMut(&Vec<CString>) -> Result<crate::actions::ProgramRef, Option<CString>>>;
 
 #[repr(C)]
-pub struct window_panes_modedata {
+pub(crate) struct window_panes_modedata {
     pub source: window_panes_source,
     pub screen: screen,
     preview: Option<Box<screen>>,
@@ -75,7 +75,7 @@ pub struct window_panes_modedata {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct window_panes_area {
+pub(crate) struct window_panes_area {
     pub id: u_int,
     pub x: u_int,
     pub y: u_int,
@@ -83,7 +83,7 @@ pub struct window_panes_area {
     pub sy: u_int,
 }
 
-pub const WINDOW_MODE_FILL_WINDOW: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const WINDOW_MODE_FILL_WINDOW: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
 static window_panes_mode: window_mode = {
     window_mode {
         name: c"panes-mode",

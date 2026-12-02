@@ -153,7 +153,7 @@ pub fn inside_pane(
     }
     inside
 }
-pub fn client_better(c: &ClientRef, than: Option<&ClientRef>) -> bool {
+pub(crate) fn client_better(c: &ClientRef, than: Option<&ClientRef>) -> bool {
     than.is_none_or(|than| {
         let (c, than) = (c.activity_time(), than.activity_time());
         c > than
@@ -176,7 +176,7 @@ pub fn best_client(s: &SessionRef) -> Option<ClientRef> {
     }
     best
 }
-pub fn session_better(s: &SessionRef, than: Option<&SessionRef>, flags: i32) -> bool {
+pub(crate) fn session_better(s: &SessionRef, than: Option<&SessionRef>, flags: i32) -> bool {
     let Some(than) = than else { return true };
     if flags & CMD_FIND_PREFER_UNATTACHED != 0 {
         if than.is_attached() && !s.is_attached() {
@@ -189,7 +189,7 @@ pub fn session_better(s: &SessionRef, than: Option<&SessionRef>, flags: i32) -> 
     let (s, than) = (s.activity_time(), than.activity_time());
     s > than
 }
-pub fn session_valid(s: &SessionRef) -> i32 {
+pub(crate) fn session_valid(s: &SessionRef) -> i32 {
     if !s.is_registered() {
         return 0;
     }

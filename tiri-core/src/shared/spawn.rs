@@ -12,7 +12,7 @@ pub const SPAWN_KILL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 pub const SPAWN_DETACHED: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 pub const SPAWN_EMPTY: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
 pub const SPAWN_RESPAWN: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-pub const SPAWN_NONOTIFY: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
+pub(crate) const SPAWN_NONOTIFY: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
 pub const SPAWN_MODAL: i32 = 0x80;
 
 pub struct spawn_editor_state {
@@ -66,7 +66,7 @@ impl EditorHandle {
 }
 
 /// Rust-only callback so the editor result can move as owned binary bytes.
-pub type spawn_finish_edit_cb = Option<Box<dyn FnOnce(&spawn_editor_state, Option<Vec<u8>>)>>;
+pub(crate) type spawn_finish_edit_cb = Option<Box<dyn FnOnce(&spawn_editor_state, Option<Vec<u8>>)>>;
 
 #[repr(C)]
 pub struct spawn_context {

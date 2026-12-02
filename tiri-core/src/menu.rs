@@ -55,7 +55,7 @@ impl menu {
         index
     }
 }
-pub fn menu_add_items(menu: &mut menu, items: &[menu_item<'_>], client_owner: Option<&ClientRef>) {
+pub(crate) fn menu_add_items(menu: &mut menu, items: &[menu_item<'_>], client_owner: Option<&ClientRef>) {
     for item in items {
         menu_add_item(menu, Some(item), None, client_owner, None);
     }
@@ -202,7 +202,7 @@ fn menu_reapply_styles(md: &mut menu_data) {
     drop(window);
 }
 
-pub fn menu_update(md: &mut menu_data) {
+pub(crate) fn menu_update(md: &mut menu_data) {
     if md.closed {
         return;
     }
@@ -242,7 +242,7 @@ fn menu_free_data(owner: refbox::RefBox<crate::shared::menu::menu_data>) {
     }
 }
 
-pub fn menu_close(
+pub(crate) fn menu_close(
     window: &WindowWeak,
     expected: Option<&refbox::Weak<crate::shared::menu::menu_data>>,
 ) {
@@ -263,12 +263,12 @@ pub fn menu_close(
         drop(owner);
     }
 }
-pub fn menu_destroy(menu: Option<refbox::RefBox<crate::shared::menu::menu_data>>) {
+pub(crate) fn menu_destroy(menu: Option<refbox::RefBox<crate::shared::menu::menu_data>>) {
     if let Some(menu) = menu {
         menu_free_data(menu);
     }
 }
-pub fn menu_get_cursor(md: &menu_data) -> (u_int, u_int) {
+pub(crate) fn menu_get_cursor(md: &menu_data) -> (u_int, u_int) {
     let cy = if md.choice == -1 {
         md.py
     } else {
@@ -276,19 +276,19 @@ pub fn menu_get_cursor(md: &menu_data) -> (u_int, u_int) {
     };
     (md.px.wrapping_add(2), cy)
 }
-pub fn menu_screen(md: &menu_data) -> &screen {
+pub(crate) fn menu_screen(md: &menu_data) -> &screen {
     &md.s
 }
-pub fn menu_width(md: &menu_data) -> u_int {
+pub(crate) fn menu_width(md: &menu_data) -> u_int {
     md.menu.width.wrapping_add(4)
 }
-pub fn menu_height(md: &menu_data) -> u_int {
+pub(crate) fn menu_height(md: &menu_data) -> u_int {
     md.menu.count().wrapping_add(2)
 }
-pub fn menu_x(md: &menu_data) -> u_int {
+pub(crate) fn menu_x(md: &menu_data) -> u_int {
     md.px
 }
-pub fn menu_y(md: &menu_data) -> u_int {
+pub(crate) fn menu_y(md: &menu_data) -> u_int {
     md.py
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -497,7 +497,7 @@ fn menu_handle_key(md: &mut menu_data, event: &key_event) -> MenuKeyAction {
     MenuKeyAction::Redraw
 }
 
-pub fn menu_key(
+pub(crate) fn menu_key(
     client_owner: Option<&ClientRef>,
     owner: &refbox::Weak<crate::shared::menu::menu_data>,
     event: &key_event,
@@ -579,7 +579,7 @@ pub fn menu_key(
 
     1
 }
-pub fn menu_resize(md: &mut menu_data, window_width: u_int, window_height: u_int) {
+pub(crate) fn menu_resize(md: &mut menu_data, window_width: u_int, window_height: u_int) {
     let mut nx = md.px;
     let mut ny = md.py;
     let sx = menu_width(md);

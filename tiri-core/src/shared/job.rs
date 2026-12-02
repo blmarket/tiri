@@ -13,11 +13,11 @@ pub const JOB_NOWAIT: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 
 pub const JOB_SHOWSTDERR: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
 
-pub const JOB_KEEPWRITE: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const JOB_KEEPWRITE: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 
-pub const JOB_PTY: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const JOB_PTY: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
 
-pub const JOB_DEFAULTSHELL: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
+pub(crate) const JOB_DEFAULTSHELL: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
 
 pub struct job {
     pub state: job_state,
@@ -49,9 +49,9 @@ impl job {
     }
 }
 
-pub type job_update_cb = Option<Rc<RefCell<Option<Box<dyn FnMut(&refbox::Weak<job>)>>>>>;
+pub(crate) type job_update_cb = Option<Rc<RefCell<Option<Box<dyn FnMut(&refbox::Weak<job>)>>>>>;
 
-pub fn job_update_callback(callback: impl FnMut(&refbox::Weak<job>) + 'static) -> job_update_cb {
+pub(crate) fn job_update_callback(callback: impl FnMut(&refbox::Weak<job>) + 'static) -> job_update_cb {
     Some(Rc::new(RefCell::new(Some(Box::new(callback)))))
 }
 
@@ -60,8 +60,8 @@ pub struct JobCompletion {
     pub output: Vec<u8>,
 }
 
-pub type job_complete_cb = Option<Box<dyn FnOnce(JobCompletion)>>;
+pub(crate) type job_complete_cb = Option<Box<dyn FnOnce(JobCompletion)>>;
 
-pub type job_free_cb = Option<Box<dyn FnOnce()>>;
+pub(crate) type job_free_cb = Option<Box<dyn FnOnce()>>;
 
-pub type job_state = ::core::ffi::c_uint;
+pub(crate) type job_state = ::core::ffi::c_uint;

@@ -2,10 +2,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub type client_exit_type = ::core::ffi::c_uint;
+pub(crate) type client_exit_type = ::core::ffi::c_uint;
 
-pub const CLIENT_EXIT_DETACH: client_exit_type = 2;
-pub const CLIENT_EXIT_SHUTDOWN: client_exit_type = 1;
+pub(crate) const CLIENT_EXIT_DETACH: client_exit_type = 2;
+pub(crate) const CLIENT_EXIT_SHUTDOWN: client_exit_type = 1;
 
 pub type client_exit_reason = ::core::ffi::c_uint;
 
@@ -33,49 +33,49 @@ pub const CLIENT_IGNORESIZE: ::core::ffi::c_int = 0x20000 as ::core::ffi::c_int;
 pub const CLIENT_DEAD: ::core::ffi::c_int = 0x200 as ::core::ffi::c_int;
 pub const CLIENT_UTF8: ::core::ffi::c_int = 0x10000 as ::core::ffi::c_int;
 pub const CLIENT_STATUSFORCE: ::core::ffi::c_int = 0x80000 as ::core::ffi::c_int;
-pub const CLIENT_SIZECHANGED: ::core::ffi::c_int = 0x400000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_SIZECHANGED: ::core::ffi::c_int = 0x400000 as ::core::ffi::c_int;
 pub const CLIENT_WINDOWSIZECHANGED: ::core::ffi::c_ulonglong =
     0x400000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_CONTROL_NEWLAYOUTS: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_CONTROL_NEWLAYOUTS: ::core::ffi::c_ulonglong =
     0x800000000 as ::core::ffi::c_ulonglong;
 pub const CLIENT_REDRAWSTATUS: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
 pub const CLIENT_REDRAWBORDERS: ::core::ffi::c_int = 0x400 as ::core::ffi::c_int;
-pub const CLIENT_EXIT: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-pub const CLIENT_SUSPENDED: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
-pub const CLIENT_CONTROL_NOOUTPUT: ::core::ffi::c_int = 0x4000000 as ::core::ffi::c_int;
-pub const CLIENT_CONTROL_PAUSEAFTER: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_EXIT: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const CLIENT_SUSPENDED: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
+pub(crate) const CLIENT_CONTROL_NOOUTPUT: ::core::ffi::c_int = 0x4000000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_CONTROL_PAUSEAFTER: ::core::ffi::c_ulonglong =
     0x100000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_CONTROL_DISCARD: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_CONTROL_DISCARD: ::core::ffi::c_ulonglong =
     0x10000000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_UNATTACHEDFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_SUSPENDED | CLIENT_EXIT;
-pub const CLIENT_STATUSOFF: ::core::ffi::c_int = 0x800000 as ::core::ffi::c_int;
-pub const CLIENT_NOSIZEFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_SUSPENDED | CLIENT_EXIT;
-pub const CLIENT_REDRAWWINDOW: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
-pub const CLIENT_REDRAWMENU: ::core::ffi::c_int = 0x20000000 as ::core::ffi::c_int;
-pub const CLIENT_IDENTIFIED: ::core::ffi::c_int = 0x40000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_UNATTACHEDFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_SUSPENDED | CLIENT_EXIT;
+pub(crate) const CLIENT_STATUSOFF: ::core::ffi::c_int = 0x800000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_NOSIZEFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_SUSPENDED | CLIENT_EXIT;
+pub(crate) const CLIENT_REDRAWWINDOW: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
+pub(crate) const CLIENT_REDRAWMENU: ::core::ffi::c_int = 0x20000000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_IDENTIFIED: ::core::ffi::c_int = 0x40000 as ::core::ffi::c_int;
 pub const CLIENT_DEFAULTSOCKET: ::core::ffi::c_int = 0x8000000 as ::core::ffi::c_int;
 pub const CLIENT_NOFORK: ::core::ffi::c_int = 0x40000000 as ::core::ffi::c_int;
-pub const CLIENT_PASTE_TIME_LIMIT: ::core::ffi::c_int = 5 as ::core::ffi::c_int;
-pub const CLIENT_TERMINAL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
-pub const CLIENT_REPEAT: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
-pub const CLIENT_EXITED: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
-pub const CLIENT_FOCUSED: ::core::ffi::c_int = 0x8000 as ::core::ffi::c_int;
-pub const CLIENT_DOUBLECLICK: ::core::ffi::c_int = 0x100000 as ::core::ffi::c_int;
-pub const CLIENT_TRIPLECLICK: ::core::ffi::c_int = 0x200000 as ::core::ffi::c_int;
-pub const CLIENT_REDRAWSTATUSALWAYS: ::core::ffi::c_int = 0x1000000 as ::core::ffi::c_int;
-pub const CLIENT_REDRAWSCROLLBARS: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_PASTE_TIME_LIMIT: ::core::ffi::c_int = 5 as ::core::ffi::c_int;
+pub(crate) const CLIENT_TERMINAL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const CLIENT_REPEAT: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
+pub(crate) const CLIENT_EXITED: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
+pub(crate) const CLIENT_FOCUSED: ::core::ffi::c_int = 0x8000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_DOUBLECLICK: ::core::ffi::c_int = 0x100000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_TRIPLECLICK: ::core::ffi::c_int = 0x200000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_REDRAWSTATUSALWAYS: ::core::ffi::c_int = 0x1000000 as ::core::ffi::c_int;
+pub(crate) const CLIENT_REDRAWSCROLLBARS: ::core::ffi::c_ulonglong =
     0x80000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_BRACKETPASTING: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_BRACKETPASTING: ::core::ffi::c_ulonglong =
     0x1000000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_ASSUMEPASTING: ::core::ffi::c_ulonglong = 0x2000000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_NO_DETACH_ON_DESTROY: ::core::ffi::c_ulonglong =
+pub(crate) const CLIENT_ASSUMEPASTING: ::core::ffi::c_ulonglong = 0x2000000000 as ::core::ffi::c_ulonglong;
+pub(crate) const CLIENT_NO_DETACH_ON_DESTROY: ::core::ffi::c_ulonglong =
     0x8000000000 as ::core::ffi::c_ulonglong;
-pub const CLIENT_ALLREDRAWFLAGS: ::core::ffi::c_int = CLIENT_REDRAWWINDOW
+pub(crate) const CLIENT_ALLREDRAWFLAGS: ::core::ffi::c_int = CLIENT_REDRAWWINDOW
     | CLIENT_REDRAWSTATUS
     | CLIENT_REDRAWSTATUSALWAYS
     | CLIENT_REDRAWBORDERS
     | CLIENT_REDRAWMENU;
-pub const CLIENT_NODETACHFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_EXIT;
+pub(crate) const CLIENT_NODETACHFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_EXIT;
 
 use crate::server_client::client;
 
@@ -85,7 +85,7 @@ pub type ClientRef = Rc<RefCell<client>>;
 /// Nonowning Client identity retained by callbacks and back references.
 pub type ClientWeak = std::rc::Weak<RefCell<client>>;
 
-pub fn client_handle(owner: &Option<ClientRef>) -> Option<&ClientRef> {
+pub(crate) fn client_handle(owner: &Option<ClientRef>) -> Option<&ClientRef> {
     owner.as_ref()
 }
 

@@ -65,9 +65,9 @@ use crate::shared::signal::{ProcessSignal, SIGCONT, SIGTTIN, SIGTTOU};
 use crate::shared::window::winlink;
 use libc::{EAGAIN, ECHILD, EINTR, ENAMETOOLONG};
 
-pub type mode_t = __mode_t;
+pub(crate) type mode_t = __mode_t;
 
-pub const ACCESSPERMS: mode_t = S_IRWXU | S_IRWXG | S_IRWXO;
+pub(crate) const ACCESSPERMS: mode_t = S_IRWXU | S_IRWXG | S_IRWXO;
 
 use ::libc::{
     ECONNABORTED, EMFILE, ENFILE, S_IRGRP, S_IROTH, S_IRUSR, S_IRWXG, S_IRWXO, S_IXGRP, S_IXOTH,
@@ -101,10 +101,10 @@ thread_local! {
     };
 }
 /// The server process, while the server runs.
-pub fn server_proc() -> refbox::Weak<tmuxproc> {
+pub(crate) fn server_proc() -> refbox::Weak<tmuxproc> {
     SERVER_PROC.with_borrow(Clone::clone)
 }
-pub fn current_time() -> time_t {
+pub(crate) fn current_time() -> time_t {
     crate::shared::time::unix_seconds(std::time::SystemTime::now())
 }
 pub fn server_set_marked(
@@ -351,7 +351,7 @@ fn server_destroy_sessions(notify: bool) {
         s_owner = sessions::after(&name);
     }
 }
-pub fn server_update_socket() {
+pub(crate) fn server_update_socket() {
     let mut attached = false;
     let mut s_owner = sessions::first();
     while let Some(s) = s_owner {
@@ -409,7 +409,7 @@ fn server_accept(result: io::Result<OwnedFd>) {
             .exit_with_message(CString::new("access not allowed").unwrap(), Some(1));
     }
 }
-pub fn server_add_accept(mut timeout: ::core::ffi::c_int) {
+pub(crate) fn server_add_accept(mut timeout: ::core::ffi::c_int) {
     let tv = Duration::from_secs(timeout as u64);
     drop(SERVER_ACCEPT_TASK.take());
     let Some(socket) = SERVER_FD.with_borrow(|socket| socket.as_ref().map(UnixListener::try_clone))

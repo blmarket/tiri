@@ -118,10 +118,10 @@ impl events {
     }
 }
 
-pub fn events_add_sink(name: &CStr, cb: events_cb) -> EventSinkId {
+pub(crate) fn events_add_sink(name: &CStr, cb: events_cb) -> EventSinkId {
     events::add_sink(name, cb)
 }
-pub fn events_remove_sink(id: EventSinkId) {
+pub(crate) fn events_remove_sink(id: EventSinkId) {
     if id == EventSinkId::default() {
         return;
     }
@@ -237,7 +237,7 @@ pub fn events_fire_window(name: &CStr, owner: WindowRef) {
     event_payload_set_window(&mut ep, c"window", owner);
     events_fire(name, ep);
 }
-pub fn events_fire_pane(name: &CStr, owner: std::rc::Rc<std::cell::RefCell<window_pane>>) {
+pub(crate) fn events_fire_pane(name: &CStr, owner: std::rc::Rc<std::cell::RefCell<window_pane>>) {
     let mut fs: Target = Target {
         flags: 0,
         s: Default::default(),
@@ -258,7 +258,7 @@ pub fn events_fire_pane(name: &CStr, owner: std::rc::Rc<std::cell::RefCell<windo
     event_payload_set_window(&mut ep, c"window", window);
     events_fire(name, ep);
 }
-pub fn events_fire_winlink(name: &CStr, mut wl: refbox::Weak<winlink>) {
+pub(crate) fn events_fire_winlink(name: &CStr, mut wl: refbox::Weak<winlink>) {
     let mut fs: Target = Target {
         flags: 0,
         s: Default::default(),

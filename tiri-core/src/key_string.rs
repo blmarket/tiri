@@ -465,7 +465,7 @@ use std::ffi::{CStr, CString};
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct C2RustUnnamed_1 {
+pub(crate) struct C2RustUnnamed_1 {
     pub string: &'static CStr,
     pub key: key_code,
 }

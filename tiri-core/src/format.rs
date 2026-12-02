@@ -200,25 +200,25 @@ impl<'a> format_expand_state<'a> {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct C2RustUnnamed_43 {
+pub(crate) struct C2RustUnnamed_43 {
     pub mode: ::core::ffi::c_int,
     pub number: ::core::ffi::c_int,
 }
-pub const LESS_THAN_EQUAL: C2RustUnnamed_44 = 10;
-pub const LESS_THAN: C2RustUnnamed_44 = 9;
-pub const GREATER_THAN_EQUAL: C2RustUnnamed_44 = 8;
-pub const GREATER_THAN: C2RustUnnamed_44 = 7;
-pub const NOT_EQUAL: C2RustUnnamed_44 = 6;
-pub const EQUAL: C2RustUnnamed_44 = 5;
-pub const MODULUS: C2RustUnnamed_44 = 4;
-pub const DIVIDE: C2RustUnnamed_44 = 3;
-pub const MULTIPLY: C2RustUnnamed_44 = 2;
-pub const SUBTRACT: C2RustUnnamed_44 = 1;
-pub const ADD: C2RustUnnamed_44 = 0;
-pub type C2RustUnnamed_44 = ::core::ffi::c_uint;
+pub(crate) const LESS_THAN_EQUAL: C2RustUnnamed_44 = 10;
+pub(crate) const LESS_THAN: C2RustUnnamed_44 = 9;
+pub(crate) const GREATER_THAN_EQUAL: C2RustUnnamed_44 = 8;
+pub(crate) const GREATER_THAN: C2RustUnnamed_44 = 7;
+pub(crate) const NOT_EQUAL: C2RustUnnamed_44 = 6;
+pub(crate) const EQUAL: C2RustUnnamed_44 = 5;
+pub(crate) const MODULUS: C2RustUnnamed_44 = 4;
+pub(crate) const DIVIDE: C2RustUnnamed_44 = 3;
+pub(crate) const MULTIPLY: C2RustUnnamed_44 = 2;
+pub(crate) const SUBTRACT: C2RustUnnamed_44 = 1;
+pub(crate) const ADD: C2RustUnnamed_44 = 0;
+pub(crate) type C2RustUnnamed_44 = ::core::ffi::c_uint;
 
 use ::libc::REG_NOSUB;
-pub const INT64_MAX: ::core::ffi::c_long = 9223372036854775807 as ::core::ffi::c_long;
+pub(crate) const INT64_MAX: ::core::ffi::c_long = 9223372036854775807 as ::core::ffi::c_long;
 
 const format_upper: [Option<&CStr>; 26] = [
     None,
@@ -305,7 +305,7 @@ fn format_log1(
         });
     }
 }
-pub fn format_create_defaults(
+pub(crate) fn format_create_defaults(
     cmd_format: Option<&crate::shared::format::CommandFormat>,
     c_owner: Option<&ClientRef>,
     s_owner: Option<&SessionRef>,
@@ -434,7 +434,7 @@ fn format_defaults_client(ft: &mut format_tree, c_owner: &ClientRef) {
     }
     ft.c = std::rc::Rc::downgrade(c_owner);
 }
-pub fn format_defaults_window(ft: &mut format_tree, w_owner: Option<&WindowRef>) {
+pub(crate) fn format_defaults_window(ft: &mut format_tree, w_owner: Option<&WindowRef>) {
     ft.w = w_owner.map_or_else(WindowWeak::new, WindowRef::downgrade);
 }
 fn format_defaults_winlink(ft: &mut format_tree, mut wl: refbox::Weak<winlink>) {
@@ -443,7 +443,7 @@ fn format_defaults_winlink(ft: &mut format_tree, mut wl: refbox::Weak<winlink>) 
     }
     ft.wl = wl;
 }
-pub fn format_defaults_pane(
+pub(crate) fn format_defaults_pane(
     ft: &mut format_tree,
     wp_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,
 ) {
@@ -630,10 +630,10 @@ pub(crate) fn format_grid_hyperlink_cstring(
     hyperlinks_get(s.hyperlinks.as_ref()?, gc.link).map(|link| link.uri.clone())
 }
 
-pub const FORMAT_TYPE_PANE: format_type = 3;
+pub(crate) const FORMAT_TYPE_PANE: format_type = 3;
 
-pub const FORMAT_TYPE_WINDOW: format_type = 2;
+pub(crate) const FORMAT_TYPE_WINDOW: format_type = 2;
 
-pub const FORMAT_TYPE_SESSION: format_type = 1;
+pub(crate) const FORMAT_TYPE_SESSION: format_type = 1;
 
-pub const FORMAT_TYPE_UNKNOWN: format_type = 0;
+pub(crate) const FORMAT_TYPE_UNKNOWN: format_type = 0;

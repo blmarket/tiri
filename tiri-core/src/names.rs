@@ -13,7 +13,7 @@ use crate::window_pane::WindowPane as _;
 use std::ffi::{CStr, CString};
 use std::time::{Duration, Instant};
 
-pub const NAME_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const NAME_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(crate) fn name_time_left(previous: Option<Instant>, now: Instant) -> Duration {
     let Some(previous) = previous else {
@@ -22,7 +22,7 @@ pub(crate) fn name_time_left(previous: Option<Instant>, now: Instant) -> Duratio
     NAME_INTERVAL.saturating_sub(now.saturating_duration_since(previous))
 }
 
-pub fn check_window_name(owner: &WindowRef) {
+pub(crate) fn check_window_name(owner: &WindowRef) {
     if owner.active_pane().upgrade().is_none() {
         return;
     }

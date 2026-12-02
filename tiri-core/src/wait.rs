@@ -436,7 +436,7 @@ pub fn wait_channel_unlock(name: &CStr) -> Result<(), CString> {
     Ok(())
 }
 
-pub fn wait_for_client_lost(c: &ClientRef) {
+pub(crate) fn wait_for_client_lost(c: &ClientRef) {
     let lost_waiter = |waiter: &Waiter| {
         waiter
             .client()
@@ -471,7 +471,7 @@ pub fn wait_for_client_lost(c: &ClientRef) {
     wait_items_continue_all(waiters);
 }
 
-pub fn wait_for_flush() {
+pub(crate) fn wait_for_flush() {
     for wei in WAIT_EVENT_ITEMS.with_borrow_mut(|state| std::mem::take(&mut state.items)) {
         wei.resume();
     }

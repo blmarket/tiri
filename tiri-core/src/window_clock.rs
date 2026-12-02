@@ -27,7 +27,7 @@ use crate::window_pane::WindowPane as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[repr(C)]
-pub struct window_clock_mode_data {
+pub(crate) struct window_clock_mode_data {
     pub screen: screen,
     pub tim: time_t,
     pub timer: Option<Timer>,
@@ -50,7 +50,7 @@ pub static window_clock_mode: window_mode = {
         display_screen: Some(window_clock_get_screen),
     }
 };
-pub static window_clock_table: [[[::core::ffi::c_char; 5]; 5]; 14] = [
+pub(crate) static window_clock_table: [[[::core::ffi::c_char; 5]; 5]; 14] = [
     [
         [
             1 as ::core::ffi::c_int as ::core::ffi::c_char,

@@ -18,7 +18,7 @@ use std::fmt;
 use std::io::{self, Write};
 
 /// Format into bytes. Embedded NUL bytes are preserved.
-pub fn format_bytes(args: fmt::Arguments<'_>) -> Vec<u8> {
+pub(crate) fn format_bytes(args: fmt::Arguments<'_>) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes
         .write_fmt(args)
@@ -27,12 +27,12 @@ pub fn format_bytes(args: fmt::Arguments<'_>) -> Vec<u8> {
 }
 
 /// Format into a NUL-terminated string, rejecting embedded NUL bytes.
-pub fn format_cstring(args: fmt::Arguments<'_>) -> Result<CString, NulError> {
+pub(crate) fn format_cstring(args: fmt::Arguments<'_>) -> Result<CString, NulError> {
     CString::new(format_bytes(args))
 }
 
 /// Assemble raw bytes and typed formatting, preserving embedded NUL bytes.
-pub fn format_bytes_with(
+pub(crate) fn format_bytes_with(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Vec<u8>> {
     struct Writer(Vec<u8>);
@@ -62,7 +62,7 @@ pub fn format_bytes_with(
 }
 
 /// Assemble a C-string message; as with C-string consumers, the first NUL ends it.
-pub fn try_format_message_with(
+pub(crate) fn try_format_message_with(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Option<CString> {
     let mut bytes = format_bytes_with(write).ok()?;
@@ -93,7 +93,7 @@ pub fn cstr_suffix(s: &CStr, offset: usize) -> &CStr {
 /// Copy `src` into a fixed C buffer like `strlcpy`: at most `dst.len() - 1`
 /// bytes and a NUL; bytes after the NUL are left alone. Returns the length of
 /// `src`, so a result `>= dst.len()` means the copy was truncated.
-pub fn cstr_copy_into(dst: &mut [u8], src: &CStr) -> usize {
+pub(crate) fn cstr_copy_into(dst: &mut [u8], src: &CStr) -> usize {
     let src = src.to_bytes();
     if let Some(room) = dst.len().checked_sub(1) {
         let len = src.len().min(room);
@@ -105,7 +105,7 @@ pub fn cstr_copy_into(dst: &mut [u8], src: &CStr) -> usize {
 
 /// Append `src` to the C string in a fixed buffer like `strlcat`. Returns the
 /// length of the string it tried to create.
-pub fn cstr_append_into(dst: &mut [u8], src: &CStr) -> usize {
+pub(crate) fn cstr_append_into(dst: &mut [u8], src: &CStr) -> usize {
     match dst.iter().position(|&byte| byte == 0) {
         Some(len) => len + cstr_copy_into(&mut dst[len..], src),
         None => dst.len() + src.to_bytes().len(),
@@ -115,7 +115,7 @@ pub fn cstr_append_into(dst: &mut [u8], src: &CStr) -> usize {
 /// POSIX `basename`: trailing slashes are ignored, an all-slash path is `/`
 /// and an empty path is `.`.
 /// The directory part of `path`, as glibc's `dirname` computes it.
-pub fn cstr_dirname(path: &CStr) -> CString {
+pub(crate) fn cstr_dirname(path: &CStr) -> CString {
     let path = path.to_bytes();
     let leading = |end: usize| {
         path[..end]
@@ -140,7 +140,7 @@ pub fn cstr_dirname(path: &CStr) -> CString {
     CString::new(&path[..end]).expect("a part of a C string has no NUL")
 }
 
-pub fn cstr_basename(path: &CStr) -> CString {
+pub(crate) fn cstr_basename(path: &CStr) -> CString {
     let path = path.to_bytes();
     let base: &[u8] = if path.is_empty() {
         b"."

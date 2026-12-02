@@ -26,10 +26,10 @@ use tiri_sys::{set_signal_disposition, SignalDisposition};
 
 use ::libc::{SIGPIPE, SIGQUIT};
 
-pub const NCURSES_VERSION_PATCH: ::core::ffi::c_int = 20251230 as ::core::ffi::c_int;
-pub const NCURSES_VERSION: &std::ffi::CStr = c"6.6";
+pub(crate) const NCURSES_VERSION_PATCH: ::core::ffi::c_int = 20251230 as ::core::ffi::c_int;
+pub(crate) const NCURSES_VERSION: &std::ffi::CStr = c"6.6";
 
-pub const PEER_BAD: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const PEER_BAD: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 /// Borrow the peer for one step. A removed peer yields `None`; peer borrows
 /// never span a callback, so a nested borrow is a logic error.
 fn with_peer<R>(peer: &refbox::Weak<tmuxpeer>, step: impl FnOnce(&mut tmuxpeer) -> R) -> Option<R> {
@@ -482,7 +482,7 @@ pub fn proc_add_peer(
     proc_update_io(&peer);
     peer
 }
-pub fn proc_remove_peer(peer: &refbox::Weak<tmuxpeer>) {
+pub(crate) fn proc_remove_peer(peer: &refbox::Weak<tmuxpeer>) {
     let parent = with_peer(peer, |peer| peer.parent.clone()).expect("removed peer is live");
     let owned_peer = {
         let mut parent = parent.try_borrow_mut().expect("process exist");
@@ -503,14 +503,14 @@ fn proc_free_peer(owned_peer: refbox::RefBox<tmuxpeer>) {
         log_pointer(owned_peer.as_ptr())
     ));
 }
-pub fn proc_kill_peer(peer: &refbox::Weak<tmuxpeer>) {
+pub(crate) fn proc_kill_peer(peer: &refbox::Weak<tmuxpeer>) {
     with_peer(peer, |peer| peer.flags |= PEER_BAD).expect("killed peer is live");
 }
-pub fn proc_toggle_log(tp: &refbox::Weak<tmuxproc>) {
+pub(crate) fn proc_toggle_log(tp: &refbox::Weak<tmuxproc>) {
     log_toggle(&tp.try_borrow().expect("process exist").name);
 }
 /// Fork the server and detach it; the server child gets pid 0.
-pub fn proc_fork_and_daemon() -> (pid_t, OwnedFd) {
+pub(crate) fn proc_fork_and_daemon() -> (pid_t, OwnedFd) {
     assert!(
         !tiri_rt::Runtime::is_initialized(),
         "daemonize before initializing the runtime"
@@ -532,10 +532,10 @@ pub fn proc_fork_and_daemon() -> (pid_t, OwnedFd) {
         }
     }
 }
-pub fn proc_get_peer_uid(peer: &refbox::Weak<tmuxpeer>) -> uid_t {
+pub(crate) fn proc_get_peer_uid(peer: &refbox::Weak<tmuxpeer>) -> uid_t {
     with_peer(peer, |peer| peer.uid).expect("queried peer is live")
 }
-pub fn proc_get_peer_gid(peer: &refbox::Weak<tmuxpeer>) -> gid_t {
+pub(crate) fn proc_get_peer_gid(peer: &refbox::Weak<tmuxpeer>) -> gid_t {
     with_peer(peer, |peer| peer.gid).expect("queried peer is live")
 }
 

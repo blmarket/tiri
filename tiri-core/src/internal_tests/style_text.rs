@@ -1,5 +1,5 @@
 //! Compatibility observations recorded before replacing the text APIs.
-use tiri_core::{
+use crate::{
     shared::colour::COLOUR_FLAG_256,
     shared::grid::{GRID_ATTR_BRIGHT, GRID_ATTR_DIM},
     style::attributes::{attributes_format, attributes_parse_cstr},

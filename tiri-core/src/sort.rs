@@ -160,7 +160,7 @@ fn sort_key_binding_cmp(a: &key_binding, b: &key_binding, sort_crit: &sort_crite
     }
     sort_ordering(result, sort_crit.reversed)
 }
-pub fn sort_next_order(criteria: &mut sort_criteria) {
+pub(crate) fn sort_next_order(criteria: &mut sort_criteria) {
     let sequence = criteria.order_seq;
     if sequence.is_empty() {
         return;
@@ -195,7 +195,7 @@ pub fn sort_order_from_string(order: Option<&CStr>) -> sort_order {
         SORT_END
     }
 }
-pub fn sort_order_to_string(order: sort_order) -> Option<&'static CStr> {
+pub(crate) fn sort_order_to_string(order: sort_order) -> Option<&'static CStr> {
     if order as ::core::ffi::c_uint == SORT_ACTIVITY as ::core::ffi::c_int as ::core::ffi::c_uint {
         return Some(c"activity");
     }
@@ -219,7 +219,7 @@ pub fn sort_order_to_string(order: sort_order) -> Option<&'static CStr> {
     }
     None
 }
-pub fn sort_would_window_tree_swap(
+pub(crate) fn sort_would_window_tree_swap(
     sort_crit: &sort_criteria,
     mut wla: refbox::Weak<winlink>,
     mut wlb: refbox::Weak<winlink>,

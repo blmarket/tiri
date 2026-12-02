@@ -4,11 +4,11 @@ use super::abi::u_int;
 
 pub type box_lines = ::core::ffi::c_int;
 pub const BOX_LINES_DEFAULT: box_lines = -1;
-pub const BOX_LINES_NONE: box_lines = 6;
-pub const BOX_LINES_SINGLE: box_lines = 0;
+pub(crate) const BOX_LINES_NONE: box_lines = 6;
+pub(crate) const BOX_LINES_SINGLE: box_lines = 0;
 
 pub type pane_lines = ::core::ffi::c_uint;
-pub const PANE_LINES_SINGLE: pane_lines = 0;
+pub(crate) const PANE_LINES_SINGLE: pane_lines = 0;
 pub const PANE_LINES_NONE: pane_lines = 6;
 
 /// A pane's rectangle in window coordinates, before pane border status and

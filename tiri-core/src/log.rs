@@ -35,7 +35,7 @@ pub fn log_add_level() {
 pub fn log_get_level() -> ::core::ffi::c_int {
     LOG_LEVEL.get()
 }
-pub fn log_open(name: &CStr) {
+pub(crate) fn log_open(name: &CStr) {
     if LOG_LEVEL.get() == 0 as ::core::ffi::c_int {
         return;
     }
@@ -52,7 +52,7 @@ pub fn log_open(name: &CStr) {
     };
     LOG_FILE.set(Some(file));
 }
-pub fn log_toggle(name: &CStr) {
+pub(crate) fn log_toggle(name: &CStr) {
     if LOG_LEVEL.get() == 0 as ::core::ffi::c_int {
         LOG_LEVEL.set(1 as ::core::ffi::c_int);
         log_open(name);
@@ -63,7 +63,7 @@ pub fn log_toggle(name: &CStr) {
         log_close();
     };
 }
-pub fn log_close() {
+pub(crate) fn log_close() {
     LOG_FILE.set(None);
 }
 fn log_message(write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>, prefix: &CStr) {

@@ -68,7 +68,7 @@ use std::ffi::{CStr, CString};
 use std::rc::{Rc, Weak};
 
 #[repr(C)]
-pub struct window_tree_modedata {
+pub(crate) struct window_tree_modedata {
     pub wp: Weak<RefCell<window_pane>>,
     pub data: Option<std::rc::Rc<std::cell::RefCell<mode_tree_data>>>,
     pub format: CString,
@@ -99,24 +99,24 @@ impl window_tree_modedata {
     }
 }
 
-pub type window_tree_type = ::core::ffi::c_uint;
-pub const WINDOW_TREE_PANE: window_tree_type = 3;
-pub const WINDOW_TREE_WINDOW: window_tree_type = 2;
-pub const WINDOW_TREE_SESSION: window_tree_type = 1;
-pub const WINDOW_TREE_NONE: window_tree_type = 0;
+pub(crate) type window_tree_type = ::core::ffi::c_uint;
+pub(crate) const WINDOW_TREE_PANE: window_tree_type = 3;
+pub(crate) const WINDOW_TREE_WINDOW: window_tree_type = 2;
+pub(crate) const WINDOW_TREE_SESSION: window_tree_type = 1;
+pub(crate) const WINDOW_TREE_NONE: window_tree_type = 0;
 /// Immutable row identity; actions resolve these IDs against the live model.
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct window_tree_itemdata {
+pub(crate) struct window_tree_itemdata {
     pub type_0: window_tree_type,
     pub session: ::core::ffi::c_int,
     pub winlink: ::core::ffi::c_int,
     pub pane: ::core::ffi::c_int,
 }
 
-pub const WINDOW_TREE_DEFAULT_COMMAND: &std::ffi::CStr = c"switch-client -t '%%'";
-pub const WINDOW_TREE_DEFAULT_FORMAT: &CStr = c"#{?pane_format,#{?pane_marked,#[fg=thememagenta],}#{pane_current_command}#[fg=themelightgrey]#{pane_flags}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},: \"#{pane_title}\",},window_format,#{?window_marked_flag,#[fg=thememagenta],}#{window_name}#[fg=themelightgrey]#{window_flags}#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",},#[fg=themelightgrey]#{session_windows} windows#{?session_grouped, (group #{session_group}: #{session_group_list}),}#{?session_attached, (attached),}}";
-pub const WINDOW_TREE_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
+pub(crate) const WINDOW_TREE_DEFAULT_COMMAND: &std::ffi::CStr = c"switch-client -t '%%'";
+pub(crate) const WINDOW_TREE_DEFAULT_FORMAT: &CStr = c"#{?pane_format,#{?pane_marked,#[fg=thememagenta],}#{pane_current_command}#[fg=themelightgrey]#{pane_flags}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},: \"#{pane_title}\",},window_format,#{?window_marked_flag,#[fg=thememagenta],}#{window_name}#[fg=themelightgrey]#{window_flags}#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",},#[fg=themelightgrey]#{session_windows} windows#{?session_grouped, (group #{session_group}: #{session_group_list}),}#{?session_attached, (attached),}}";
+pub(crate) const WINDOW_TREE_DEFAULT_KEY_FORMAT: &std::ffi::CStr =
     c"#{?#{e|<:#{line},10},#{line},#{e|<:#{line},36},M-#{a:#{e|+:97,#{e|-:#{line},10}}}}";
 static window_tree_menu_items: [menu_item<'static>; 12] = [
     menu_item {

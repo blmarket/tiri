@@ -53,7 +53,7 @@ use crate::window_pane::WindowPane as _;
 use std::ffi::{CStr, CString};
 
 #[repr(C)]
-pub struct window_switch_modedata {
+pub(crate) struct window_switch_modedata {
     pub screen: screen,
     pub format: CString,
     pub command: CString,
@@ -67,7 +67,7 @@ pub struct window_switch_modedata {
     pub offset: u_int,
 }
 #[repr(C)]
-pub struct window_switch_itemdata {
+pub(crate) struct window_switch_itemdata {
     pub type_0: window_switch_type,
     pub session: ::core::ffi::c_int,
     pub winlink: ::core::ffi::c_int,
@@ -77,12 +77,12 @@ pub struct window_switch_itemdata {
     pub order: u_int,
 }
 
-pub type window_switch_type = ::core::ffi::c_uint;
-pub const WINDOW_SWITCH_TYPE_WINDOW: window_switch_type = 1;
-pub const WINDOW_SWITCH_TYPE_SESSION: window_switch_type = 0;
+pub(crate) type window_switch_type = ::core::ffi::c_uint;
+pub(crate) const WINDOW_SWITCH_TYPE_WINDOW: window_switch_type = 1;
+pub(crate) const WINDOW_SWITCH_TYPE_SESSION: window_switch_type = 0;
 
-pub const WINDOW_SWITCH_DEFAULT_COMMAND: &std::ffi::CStr = c"switch-client -t '%%'";
-pub const WINDOW_SWITCH_DEFAULT_FORMAT: &CStr = c"#{?window_format,#{window_name} #[dim]#{session_name}:#{window_index}#{window_flags}#[default] #[dim]#{pane_current_command}#[default] #[dim]#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}#[default],#{session_name} #[dim]#{session_windows} windows#[default] #{?session_attached,attached,#[dim]detached#[default]} #[dim]#{window_name}#[default]}";
+pub(crate) const WINDOW_SWITCH_DEFAULT_COMMAND: &std::ffi::CStr = c"switch-client -t '%%'";
+pub(crate) const WINDOW_SWITCH_DEFAULT_FORMAT: &CStr = c"#{?window_format,#{window_name} #[dim]#{session_name}:#{window_index}#{window_flags}#[default] #[dim]#{pane_current_command}#[default] #[dim]#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}#[default],#{session_name} #[dim]#{session_windows} windows#[default] #{?session_attached,attached,#[dim]detached#[default]} #[dim]#{window_name}#[default]}";
 pub static window_switch_mode: window_mode = {
     window_mode {
         name: c"switch-mode",

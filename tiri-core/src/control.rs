@@ -41,15 +41,15 @@ use std::io::Write as _;
 use std::rc::Rc;
 use tiri_buffer::{LineEnding, SegmentedBuf};
 
-pub const CONTROL_PANE_OFF: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
-pub const CONTROL_PANE_PAUSED: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
-pub const CONTROL_BUFFER_LOW: ::core::ffi::c_int = 512 as ::core::ffi::c_int;
-pub const CONTROL_BUFFER_HIGH: ::core::ffi::c_int = 8192 as ::core::ffi::c_int;
-pub const CONTROL_WRITE_MINIMUM: ::core::ffi::c_int = 32 as ::core::ffi::c_int;
-pub const CONTROL_MAXIMUM_AGE: ::core::ffi::c_int = 300000 as ::core::ffi::c_int;
-pub const CONTROL_MAXIMUM_REPLY_BUFFER: ::core::ffi::c_int =
+pub(crate) const CONTROL_PANE_OFF: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const CONTROL_PANE_PAUSED: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const CONTROL_BUFFER_LOW: ::core::ffi::c_int = 512 as ::core::ffi::c_int;
+pub(crate) const CONTROL_BUFFER_HIGH: ::core::ffi::c_int = 8192 as ::core::ffi::c_int;
+pub(crate) const CONTROL_WRITE_MINIMUM: ::core::ffi::c_int = 32 as ::core::ffi::c_int;
+pub(crate) const CONTROL_MAXIMUM_AGE: ::core::ffi::c_int = 300000 as ::core::ffi::c_int;
+pub(crate) const CONTROL_MAXIMUM_REPLY_BUFFER: ::core::ffi::c_int =
     64 as ::core::ffi::c_int * 1024 as ::core::ffi::c_int * 1024 as ::core::ffi::c_int;
-pub const CONTROL_IGNORE_FLAGS: ::core::ffi::c_int =
+pub(crate) const CONTROL_IGNORE_FLAGS: ::core::ffi::c_int =
     CLIENT_CONTROL_NOOUTPUT | CLIENT_UNATTACHEDFLAGS;
 
 impl control_block {
@@ -162,7 +162,7 @@ pub fn control_set_window_size(c: &ClientRef, window: u_int, sx: u_int, sy: u_in
     }
 }
 
-pub fn control_get_window_size(
+pub(crate) fn control_get_window_size(
     c: &ClientRef,
     window: u_int,
     sx: &mut u_int,
@@ -205,7 +205,7 @@ fn control_window_pane(c: &ClientRef, pane: u_int) -> Option<Rc<RefCell<window_p
     let pane = std::rc::Rc::<std::cell::RefCell<window_pane>>::find_by_id(pane)?;
     control_session_has_pane(&session, &pane).then_some(pane)
 }
-pub fn control_reset_offsets(c: &ClientRef) {
+pub(crate) fn control_reset_offsets(c: &ClientRef) {
     let mut state = c.borrow_control_mut().expect("control client state");
     let cs = &mut *state;
     for (_, mut pane) in std::mem::take(&mut cs.panes) {
@@ -215,7 +215,7 @@ pub fn control_reset_offsets(c: &ClientRef) {
     }
     cs.pending_panes.clear();
 }
-pub fn control_pane_offset<'a>(
+pub(crate) fn control_pane_offset<'a>(
     cs: &'a mut control_state,
     client_flags: uint64_t,
     pane: u_int,
@@ -297,7 +297,7 @@ pub fn control_pause_pane(c: &ClientRef, pane: &Rc<RefCell<window_pane>>) {
     control_notify_write(c, |out| write!(out, "%pause %{}", pane.id()));
 }
 
-pub fn control_reset_pane(c: &ClientRef, pane: &Rc<RefCell<window_pane>>) {
+pub(crate) fn control_reset_pane(c: &ClientRef, pane: &Rc<RefCell<window_pane>>) {
     let (id, offset) = (pane.id(), pane.output_offset());
     let Some(mut state) = c.borrow_control_mut() else {
         return;
@@ -484,7 +484,7 @@ fn control_check_age(
     1
 }
 
-pub fn control_write_output(client: &ClientRef, wp: &Rc<RefCell<window_pane>>) {
+pub(crate) fn control_write_output(client: &ClientRef, wp: &Rc<RefCell<window_pane>>) {
     let pane = wp.id();
     let session = client
         .attached_session()
@@ -646,7 +646,7 @@ fn control_read_callback(owner: &ClientRef) {
         }
     }
 }
-pub fn control_all_done(c: &ClientRef) -> ::core::ffi::c_int {
+pub(crate) fn control_all_done(c: &ClientRef) -> ::core::ffi::c_int {
     let state = c.borrow_control_mut().expect("control client state");
     let cs = &*state;
     if control_first_block(cs).is_alive() {
@@ -1066,7 +1066,7 @@ pub(crate) fn control_stream_callbacks(
     )
 }
 
-pub fn control_start(owner: &ClientRef) {
+pub(crate) fn control_start(owner: &ClientRef) {
     owner.start_control();
 }
 
@@ -1076,7 +1076,7 @@ pub(crate) fn control_subscriptions(
     monitor_create_client_owned(Some(owner), monitor_callback(control_sub_change))
 }
 
-pub fn control_ready(c: &ClientRef) {
+pub(crate) fn control_ready(c: &ClientRef) {
     let stream = {
         c.borrow_control_mut()
             .expect("control client state")
@@ -1085,7 +1085,7 @@ pub fn control_ready(c: &ClientRef) {
     };
     let _ = stream.with_stream(|stream| bufferevent_enable(stream, EV_READ as i16));
 }
-pub fn control_discard(c: &ClientRef) {
+pub(crate) fn control_discard(c: &ClientRef) {
     let mut state = c.borrow_control_mut().expect("control client state");
     control_discard_pane_output(&mut state);
 }
@@ -1102,7 +1102,7 @@ pub(crate) fn control_discard_pane_output(cs: &mut control_state) {
         .with_stream(|stream| bufferevent_disable(stream, EV_READ as ::core::ffi::c_short));
 }
 
-pub fn control_discard_all(c: &ClientRef) {
+pub(crate) fn control_discard_all(c: &ClientRef) {
     control_discard(c);
     let mut state = c.borrow_control_mut().expect("control client state");
     let cs = &mut *state;
@@ -1112,7 +1112,7 @@ pub fn control_discard_all(c: &ClientRef) {
         .write_event
         .with_stream(|stream| bufferevent_disable(stream, EV_WRITE as ::core::ffi::c_short));
 }
-pub fn control_stop(owner: &ClientRef) {
+pub(crate) fn control_stop(owner: &ClientRef) {
     owner.stop_control();
 }
 

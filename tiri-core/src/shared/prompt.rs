@@ -12,9 +12,9 @@ pub const PROMPT_TYPE_COMMAND: prompt_type = 0;
 pub const PROMPT_TYPE_INVALID: prompt_type = 255;
 pub const PROMPT_TYPE_SEARCH: prompt_type = 1;
 
-pub type prompt_key_result = ::core::ffi::c_uint;
+pub(crate) type prompt_key_result = ::core::ffi::c_uint;
 pub const PROMPT_KEY_NOT_HANDLED: prompt_key_result = 0;
-pub const PROMPT_KEY_HANDLED: prompt_key_result = 1;
+pub(crate) const PROMPT_KEY_HANDLED: prompt_key_result = 1;
 pub const PROMPT_KEY_CLOSE: prompt_key_result = 2;
 pub const PROMPT_KEY_MOVE: prompt_key_result = 3;
 
@@ -29,13 +29,13 @@ pub const PROMPT_NOFREEZE: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
 pub const PROMPT_ISPANE: ::core::ffi::c_int = 0x400 as ::core::ffi::c_int;
 pub const PROMPT_NTYPES: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
 pub const PROMPT_NOFORMAT: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
-pub const PROMPT_ACCEPT: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
-pub const PROMPT_ISMODE: ::core::ffi::c_int = 0x800 as ::core::ffi::c_int;
-pub const PROMPT_QUOTENEXT: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
-pub const PROMPT_COMMANDMODE: ::core::ffi::c_int = 0x200 as ::core::ffi::c_int;
-pub const PROMPT_EDITARROWS: ::core::ffi::c_int = 0x1000 as ::core::ffi::c_int;
+pub(crate) const PROMPT_ACCEPT: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
+pub(crate) const PROMPT_ISMODE: ::core::ffi::c_int = 0x800 as ::core::ffi::c_int;
+pub(crate) const PROMPT_QUOTENEXT: ::core::ffi::c_int = 0x40 as ::core::ffi::c_int;
+pub(crate) const PROMPT_COMMANDMODE: ::core::ffi::c_int = 0x200 as ::core::ffi::c_int;
+pub(crate) const PROMPT_EDITARROWS: ::core::ffi::c_int = 0x1000 as ::core::ffi::c_int;
 
-pub type prompt_result = ::core::ffi::c_uint;
+pub(crate) type prompt_result = ::core::ffi::c_uint;
 
 pub type prompt_free_cb = Option<Box<dyn FnOnce()>>;
 pub type prompt_input_cb =
@@ -105,7 +105,7 @@ pub struct prompt_create_data<'a> {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct prompt_draw_data {
+pub(crate) struct prompt_draw_data {
     pub area_x: u_int,
     pub area_width: u_int,
     pub prompt_line: u_int,

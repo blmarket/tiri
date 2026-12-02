@@ -43,7 +43,7 @@ pub struct menu {
 
 pub const MENU_NOMOUSE: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 pub const MENU_STAYOPEN: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-pub const MENU_TAB: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const MENU_TAB: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 
 #[repr(C)]
 pub struct menu_data {
@@ -100,4 +100,4 @@ pub enum MenuSelection {
     Cancelled,
 }
 
-pub type menu_choice_cb = Option<Box<dyn FnOnce(MenuSelection)>>;
+pub(crate) type menu_choice_cb = Option<Box<dyn FnOnce(MenuSelection)>>;

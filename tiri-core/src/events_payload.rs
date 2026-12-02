@@ -22,14 +22,14 @@ use std::ffi::{CStr, CString};
 use std::io::Write as _;
 use tiri_buffer::SegmentedBuf;
 
-pub const EVENT_PAYLOAD_WINDOW: event_payload_type = 6;
-pub const EVENT_PAYLOAD_SESSION: event_payload_type = 5;
+pub(crate) const EVENT_PAYLOAD_WINDOW: event_payload_type = 6;
+pub(crate) const EVENT_PAYLOAD_SESSION: event_payload_type = 5;
 
 fn event_payload_find<'a>(ep: &'a event_payload, name: &CStr) -> Option<&'a event_payload_item> {
     ep.items.get(name).map(Box::as_ref)
 }
 
-pub fn event_payload_items(ep: &event_payload) -> impl Iterator<Item = &event_payload_item> {
+pub(crate) fn event_payload_items(ep: &event_payload) -> impl Iterator<Item = &event_payload_item> {
     ep.items.values().map(Box::as_ref)
 }
 
@@ -132,7 +132,7 @@ pub fn event_payload_set_target(ep: &mut event_payload, fs: &Target) {
         target.wp = fs.wp.clone();
     }
 }
-pub fn event_payload_get_target(ep: &event_payload, fs: &mut Target) -> i32 {
+pub(crate) fn event_payload_get_target(ep: &event_payload, fs: &mut Target) -> i32 {
     let target = &ep.target;
     let session = target.s.upgrade();
     let window = target.w.upgrade();
@@ -223,13 +223,13 @@ pub fn event_payload_set_string(
     let string = format_message_with(write);
     event_payload_set_item(&mut *ep, name, EventPayloadValue::String(string));
 }
-pub fn event_payload_set_time(ep: &mut event_payload, name: &CStr, mut value: time_t) {
+pub(crate) fn event_payload_set_time(ep: &mut event_payload, name: &CStr, mut value: time_t) {
     event_payload_set_item(&mut *ep, name, EventPayloadValue::Time(value));
 }
 pub fn event_payload_set_int(ep: &mut event_payload, name: &CStr, mut value: ::core::ffi::c_int) {
     event_payload_set_item(&mut *ep, name, EventPayloadValue::Int(value));
 }
-pub fn event_payload_set_uint(ep: &mut event_payload, name: &CStr, mut value: u_int) {
+pub(crate) fn event_payload_set_uint(ep: &mut event_payload, name: &CStr, mut value: u_int) {
     event_payload_set_item(&mut *ep, name, EventPayloadValue::Uint(value));
 }
 /// Transfer a retained client into the payload; payload cleanup releases it explicitly.
@@ -252,14 +252,14 @@ pub fn event_payload_set_pane(
 ) {
     event_payload_set_item(ep, name, EventPayloadValue::Pane(owner));
 }
-pub fn event_payload_set_identity(
+pub(crate) fn event_payload_set_identity(
     ep: &mut event_payload,
     name: &CStr,
     identity: EventPayloadIdentity,
 ) {
     event_payload_set_item(&mut *ep, name, EventPayloadValue::Identity(identity));
 }
-pub fn event_payload_get_string(ep: &event_payload) -> Option<&CStr> {
+pub(crate) fn event_payload_get_string(ep: &event_payload) -> Option<&CStr> {
     match event_payload_find(ep, c"paste_buffer").map(|item| &item.value) {
         Some(EventPayloadValue::String(value)) => Some(value),
         _ => None,
@@ -304,7 +304,7 @@ fn event_payload_add_item(epi: &event_payload_item, evb: &mut SegmentedBuf) {
 }
 /// Printed payload bytes with one trailing NUL for synchronous C consumers.
 /// The bytes before that terminator may themselves contain NULs.
-pub fn event_payload_item_print_owned(epi: &event_payload_item) -> Vec<u8> {
+pub(crate) fn event_payload_item_print_owned(epi: &event_payload_item) -> Vec<u8> {
     let mut evb = SegmentedBuf::default();
     event_payload_add_item(epi, &mut evb);
     let mut value = Vec::with_capacity(evb.len() + 1);
@@ -316,7 +316,7 @@ pub fn event_payload_item_print_owned(epi: &event_payload_item) -> Vec<u8> {
 pub(crate) fn event_payload_print_owned(ep: &event_payload) -> Option<Vec<u8>> {
     event_payload_find(ep, c"pane").map(event_payload_item_print_owned)
 }
-pub fn event_payload_add_formats(ep: &event_payload, ft: &mut format_tree, prefix: Option<&CStr>) {
+pub(crate) fn event_payload_add_formats(ep: &event_payload, ft: &mut format_tree, prefix: Option<&CStr>) {
     let prefix = prefix.unwrap_or(c"").to_bytes();
     for epi in event_payload_items(ep) {
         let key_bytes = epi.name.to_bytes();
@@ -352,11 +352,11 @@ pub fn event_payload_add_formats(ep: &event_payload, ft: &mut format_tree, prefi
         }
     }
 }
-pub fn event_payload_item_name(epi: &event_payload_item) -> &CStr {
+pub(crate) fn event_payload_item_name(epi: &event_payload_item) -> &CStr {
     &epi.name
 }
 
-pub fn event_payload_log(
+pub(crate) fn event_payload_log(
     ep: &event_payload,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) {
@@ -377,25 +377,25 @@ pub fn event_payload_log(
         log_cstr_n(evb.make_contiguous())
     ));
 }
-pub fn event_payload_get_client(ep: &event_payload) -> Option<&ClientRef> {
+pub(crate) fn event_payload_get_client(ep: &event_payload) -> Option<&ClientRef> {
     match event_payload_find(ep, c"client").map(|item| &item.value) {
         Some(EventPayloadValue::Client(value)) => Some(value),
         _ => None,
     }
 }
-pub fn event_payload_get_session(ep: &event_payload) -> Option<&SessionRef> {
+pub(crate) fn event_payload_get_session(ep: &event_payload) -> Option<&SessionRef> {
     match event_payload_find(ep, c"session").map(|item| &item.value) {
         Some(EventPayloadValue::Session(value)) => Some(value),
         _ => None,
     }
 }
-pub fn event_payload_get_window(ep: &event_payload) -> Option<&WindowRef> {
+pub(crate) fn event_payload_get_window(ep: &event_payload) -> Option<&WindowRef> {
     match event_payload_find(ep, c"window").map(|item| &item.value) {
         Some(EventPayloadValue::Window(value)) => Some(value),
         _ => None,
     }
 }
-pub fn event_payload_get_pane(
+pub(crate) fn event_payload_get_pane(
     ep: &event_payload,
 ) -> Option<&std::rc::Rc<std::cell::RefCell<window_pane>>> {
     match event_payload_find(ep, c"pane").map(|item| &item.value) {
@@ -403,7 +403,7 @@ pub fn event_payload_get_pane(
         _ => None,
     }
 }
-pub fn event_payload_get_identity<'a>(
+pub(crate) fn event_payload_get_identity<'a>(
     ep: &'a event_payload,
     name: &CStr,
 ) -> Option<&'a EventPayloadIdentity> {

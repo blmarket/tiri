@@ -11,15 +11,15 @@ pub const SERVER_ACL_IS_GROUP: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct server_acl_entry {
+pub(crate) struct server_acl_entry {
     pub id: id_t,
     pub flags: ::core::ffi::c_int,
 }
 #[derive(Default)]
-pub struct server_acl_entries {
+pub(crate) struct server_acl_entries {
     pub(crate) entries: std::collections::BTreeMap<(bool, id_t), server_acl_entry>,
 }
-pub const SERVER_ACL_READONLY: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const SERVER_ACL_READONLY: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 
 fn server_acl_key(id: id_t, flags: ::core::ffi::c_int) -> (bool, id_t) {
     (flags & SERVER_ACL_IS_GROUP != 0, id)
@@ -121,7 +121,7 @@ fn server_acl_update() {
         c = registry_c_owner.clone();
     }
 }
-pub fn server_acl_init() {
+pub(crate) fn server_acl_init() {
     server_acl_entries::clear();
     if user_id() != 0 as __uid_t {
         server_acl_allow(0 as id_t, 0 as ::core::ffi::c_int);
@@ -189,7 +189,7 @@ pub fn server_acl_deny_write(mut id: id_t, mut flags: ::core::ffi::c_int) {
         server_acl_update();
     }
 }
-pub fn server_acl_join(c: &ClientRef) -> ::core::ffi::c_int {
+pub(crate) fn server_acl_join(c: &ClientRef) -> ::core::ffi::c_int {
     let Some(entry) = server_acl_check(c) else {
         return 0 as ::core::ffi::c_int;
     };

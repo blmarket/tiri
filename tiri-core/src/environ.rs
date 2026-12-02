@@ -67,7 +67,7 @@ pub fn environ_create() -> Box<environ> {
     Box::default()
 }
 
-pub fn environ_copy(src: &environ, dst: &mut environ) {
+pub(crate) fn environ_copy(src: &environ, dst: &mut environ) {
     dst.copy_from(src);
 }
 
@@ -151,7 +151,7 @@ pub fn process_environment() -> Vec<CString> {
         })
         .collect()
 }
-pub fn environ_push(env: &environ) {
+pub(crate) fn environ_push(env: &environ) {
     let settable = |name: &[u8]| !name.is_empty() && !name.contains(&b'=');
     for (name, _) in std::env::vars_os() {
         if settable(name.as_bytes()) {
@@ -168,7 +168,7 @@ pub fn environ_push(env: &environ) {
         }
     }
 }
-pub fn environ_log(
+pub(crate) fn environ_log(
     env: &environ,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) {
@@ -184,7 +184,7 @@ pub fn environ_log(
         }
     }
 }
-pub fn environ_for_session(
+pub(crate) fn environ_for_session(
     s_owner: Option<&SessionRef>,
     mut no_TERM: ::core::ffi::c_int,
 ) -> Box<environ> {

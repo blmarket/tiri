@@ -39,7 +39,7 @@ pub fn cfg_set_files(files: Vec<CString>) {
     );
 }
 
-pub fn cfg_files() -> &'static [CString] {
+pub(crate) fn cfg_files() -> &'static [CString] {
     CFG_FILES.get().map_or(&[], Vec::as_slice)
 }
 
@@ -51,14 +51,14 @@ pub fn cfg_finished() -> bool {
     CFG_FINISHED.get()
 }
 
-pub fn cfg_client() -> Option<ClientRef> {
+pub(crate) fn cfg_client() -> Option<ClientRef> {
     let observer = CFG_CLIENT.take();
     let client = observer.upgrade();
     CFG_CLIENT.set(observer);
     client
 }
 
-pub fn cfg_forget_client(client: &ClientRef) {
+pub(crate) fn cfg_forget_client(client: &ClientRef) {
     let observer = CFG_CLIENT.take();
     if !observer.ptr_eq(&std::rc::Rc::downgrade(client)) {
         CFG_CLIENT.set(observer);
@@ -88,7 +88,7 @@ fn cfg_done() {
     prompt_load_history();
 }
 
-pub fn start_cfg() {
+pub(crate) fn start_cfg() {
     let registry_c_owner = ClientRegistry::first();
     CFG_CLIENT.set(
         registry_c_owner
@@ -107,7 +107,7 @@ pub fn start_cfg() {
     });
 }
 
-pub fn load_cfg(
+pub(crate) fn load_cfg(
     path: &CStr,
     c: Option<&ClientRef>,
     flags: ::core::ffi::c_int,

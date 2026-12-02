@@ -12,28 +12,28 @@ use crate::arguments::args;
 use crate::shared::client::ClientRef;
 use crate::shared::session::{SessionRef, SessionWeak};
 
-pub const WINDOW_BELL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
-pub const WINDOW_ACTIVITY: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
-pub const WINDOW_SILENCE: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
-pub const WINDOW_ALERTFLAGS: ::core::ffi::c_int = WINDOW_BELL | WINDOW_ACTIVITY | WINDOW_SILENCE;
-pub const WINLINK_BELL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
-pub const WINLINK_ACTIVITY: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
-pub const WINLINK_SILENCE: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const WINDOW_BELL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const WINDOW_ACTIVITY: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const WINDOW_SILENCE: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
+pub(crate) const WINDOW_ALERTFLAGS: ::core::ffi::c_int = WINDOW_BELL | WINDOW_ACTIVITY | WINDOW_SILENCE;
+pub(crate) const WINLINK_BELL: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const WINLINK_ACTIVITY: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const WINLINK_SILENCE: ::core::ffi::c_int = 0x4 as ::core::ffi::c_int;
 pub const WINLINK_ALERTFLAGS: ::core::ffi::c_int =
     WINLINK_BELL | WINLINK_ACTIVITY | WINLINK_SILENCE;
 pub const WINDOW_MINIMUM: ::core::ffi::c_int = PANE_MINIMUM;
 pub const WINDOW_MAXIMUM: ::core::ffi::c_int = 10000 as ::core::ffi::c_int;
 pub const WINDOW_SIZE_LARGEST: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const WINDOW_SIZE_MANUAL: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-pub const WINDOW_PANE_NO_MODE: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const WINDOW_SIZE_LATEST: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
-pub const WINDOW_RESIZE: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
-pub const WINDOW_MODE_HIDE_PANE_STATUS: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
-pub const WINDOW_MODE_NO_STACK: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
-pub const WINDOW_MODE_HIDE_SCROLLBARS: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
+pub(crate) const WINDOW_SIZE_MANUAL: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
+pub(crate) const WINDOW_PANE_NO_MODE: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+pub(crate) const WINDOW_SIZE_LATEST: ::core::ffi::c_int = 3 as ::core::ffi::c_int;
+pub(crate) const WINDOW_RESIZE: ::core::ffi::c_int = 0x20 as ::core::ffi::c_int;
+pub(crate) const WINDOW_MODE_HIDE_PANE_STATUS: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
+pub(crate) const WINDOW_MODE_NO_STACK: ::core::ffi::c_int = 0x2 as ::core::ffi::c_int;
+pub(crate) const WINDOW_MODE_HIDE_SCROLLBARS: ::core::ffi::c_int = 0x8 as ::core::ffi::c_int;
 /// The mode zooms its pane unless entered with -Z; other modes zoom only
 /// with -Z.
-pub const WINDOW_MODE_ZOOM: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
+pub(crate) const WINDOW_MODE_ZOOM: ::core::ffi::c_int = 0x10 as ::core::ffi::c_int;
 
 /// The session owns the index allocation. The index itself owns the
 /// `RefBox` allocations for winlinks created by `winlink_add`.
@@ -53,10 +53,10 @@ pub struct winlink {
 }
 
 /// The global index observes windows; winlinks and callbacks own them.
-pub type WindowIndex = std::collections::BTreeMap<u_int, WindowWeak>;
+pub(crate) type WindowIndex = std::collections::BTreeMap<u_int, WindowWeak>;
 
 /// Ordered non-owning handles; session BTreeMaps own the RefBox allocations.
-pub type window_winlinks = Vec<refbox::Weak<winlink>>;
+pub(crate) type window_winlinks = Vec<refbox::Weak<winlink>>;
 
 #[repr(C)]
 pub struct window_mode_entry {
@@ -94,7 +94,7 @@ impl window_mode_entry {
 
 /// Shared borrow of a mode entry that dereferences to its boxed payload, so
 /// the payload cannot outlive the entry borrow.
-pub struct ModeDataRef<'a, T> {
+pub(crate) struct ModeDataRef<'a, T> {
     entry: refbox::Ref<'a, window_mode_entry>,
     _payload: std::marker::PhantomData<T>,
 }
@@ -122,7 +122,7 @@ impl<T: std::any::Any> std::ops::Deref for ModeDataRef<'_, T> {
 
 /// Rc-backed mode payload; `dead` lives outside the RefCell so `free` can
 /// mark the mode dead while a caller further up the stack holds a borrow.
-pub struct ModeCell<T> {
+pub(crate) struct ModeCell<T> {
     pub dead: std::cell::Cell<bool>,
     pub data: std::cell::RefCell<T>,
 }
@@ -136,17 +136,17 @@ impl<T> ModeCell<T> {
     }
 }
 
-pub type window_mode_init_cb = fn(
+pub(crate) type window_mode_init_cb = fn(
     refbox::Weak<window_mode_entry>,
     Option<&Target>,
     Option<&args>,
 ) -> bool;
 /// Visits a screen owned by the mode payload, calling the visitor once when
 /// the payload has one. The borrow ends when the visitor returns.
-pub type window_mode_screen_cb = fn(refbox::Weak<window_mode_entry>, &mut dyn FnMut(&mut screen));
+pub(crate) type window_mode_screen_cb = fn(refbox::Weak<window_mode_entry>, &mut dyn FnMut(&mut screen));
 
 /// Run `visit` on the screen `cb` exposes; `None` when the mode has no screen.
-pub fn window_mode_visit_screen<R>(
+pub(crate) fn window_mode_visit_screen<R>(
     cb: window_mode_screen_cb,
     wme: refbox::Weak<window_mode_entry>,
     visit: impl FnOnce(&mut screen) -> R,
@@ -159,9 +159,9 @@ pub fn window_mode_visit_screen<R>(
     result
 }
 /// Resizes a mode's screen to the given width and height.
-pub type window_mode_resize_cb = fn(refbox::Weak<window_mode_entry>, u_int, u_int);
+pub(crate) type window_mode_resize_cb = fn(refbox::Weak<window_mode_entry>, u_int, u_int);
 /// Handles a key from a client in the mode's winlink.
-pub type window_mode_key_cb = fn(
+pub(crate) type window_mode_key_cb = fn(
     refbox::Weak<window_mode_entry>,
     &ClientRef,
     refbox::Weak<winlink>,
@@ -169,7 +169,7 @@ pub type window_mode_key_cb = fn(
     Option<&mut mouse_event>,
 );
 /// Runs a mode command (send-keys -X) with its arguments.
-pub type window_mode_command_cb = fn(
+pub(crate) type window_mode_command_cb = fn(
     refbox::Weak<window_mode_entry>,
     Option<&ClientRef>,
     Option<&SessionRef>,
@@ -222,7 +222,7 @@ impl Default for window_mode {
 
 /// Weak visit history; the session owns the deque and the ordered index
 /// owns each link.
-pub type winlink_stack = std::collections::VecDeque<refbox::Weak<winlink>>;
+pub(crate) type winlink_stack = std::collections::VecDeque<refbox::Weak<winlink>>;
 
 #[repr(C)]
 pub struct windows {

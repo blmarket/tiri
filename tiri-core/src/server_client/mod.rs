@@ -164,7 +164,7 @@ use libc::EINTR;
 use std::ffi::{CStr, CString};
 use tiri_buffer::{LineEnding, SegmentedBuf};
 
-pub const _PATH_TTY: &std::ffi::CStr = c"/dev/tty";
+pub(crate) const _PATH_TTY: &std::ffi::CStr = c"/dev/tty";
 
 impl client {
     /// Allocate a client on the server thread.

@@ -66,7 +66,7 @@ fn prompt_trim_buffer(pr: &mut prompt) {
 
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
-pub struct prompt_layout {
+pub(crate) struct prompt_layout {
     pub area_x: u_int,
     pub area_width: u_int,
     pub content_x: u_int,
@@ -348,7 +348,7 @@ pub fn prompt_update(pr: &mut prompt, msg: &CStr, input: Option<&CStr>) {
     prompt_clear_complete(pr);
     drop(ft_owner);
 }
-pub fn prompt_closed(pr: &prompt) -> ::core::ffi::c_int {
+pub(crate) fn prompt_closed(pr: &prompt) -> ::core::ffi::c_int {
     pr.closed
 }
 fn prompt_redraw_character(
@@ -806,12 +806,12 @@ pub(crate) fn prompt_draw_prepared(
     pl.cursor_x
 }
 
-pub fn prompt_draw(pr: &prompt, ctx: &mut screen_write_ctx, pd: prompt_draw_data) -> u_int {
+pub(crate) fn prompt_draw(pr: &prompt, ctx: &mut screen_write_ctx, pd: prompt_draw_data) -> u_int {
     ctx.with_screen_mut(|s| prompt_draw_cursor_style(pr, &mut *s));
     let prepared = prompt_prepare_draw(pr, pd.area_x, pd.area_width);
     prompt_draw_prepared(pr, ctx, pd, prepared)
 }
-pub fn prompt_mouse(
+pub(crate) fn prompt_mouse(
     pr: &mut prompt,
     mut x: u_int,
     mut ax: u_int,
@@ -1443,7 +1443,7 @@ fn prompt_append_key(pr: &mut prompt, key: key_code) -> bool {
     true
 }
 
-pub fn prompt_key(
+pub(crate) fn prompt_key(
     pr: &refbox::Weak<crate::shared::prompt::prompt>,
     mut key: key_code,
     redraw: &mut ::core::ffi::c_int,

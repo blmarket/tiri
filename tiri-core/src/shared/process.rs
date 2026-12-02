@@ -9,7 +9,7 @@ pub enum PeerMessage<'a> {
 }
 
 /// Receives each message (or disconnect) delivered to a peer.
-pub type peer_dispatch_cb = Box<dyn for<'a> FnMut(PeerMessage<'a>)>;
+pub(crate) type peer_dispatch_cb = Box<dyn for<'a> FnMut(PeerMessage<'a>)>;
 
 /// Owned by the parent process's peer list until `proc_remove_peer`. Clients
 /// and transfers hold weak handles; each access borrows for a single step.

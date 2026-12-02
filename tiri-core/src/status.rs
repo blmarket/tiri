@@ -76,7 +76,7 @@ fn status_timer_callback(client: &ClientRef) {
         timeout.as_secs() as i32
     ));
 }
-pub fn status_timer_start(client: &ClientRef) {
+pub(crate) fn status_timer_start(client: &ClientRef) {
     let session = client.attached_session().upgrade();
     {
         let mut status = client.borrow_status_mut();
@@ -88,7 +88,7 @@ pub fn status_timer_start(client: &ClientRef) {
         status_timer_callback(client);
     }
 }
-pub fn status_timer_start_all() {
+pub(crate) fn status_timer_start_all() {
     let mut c: Option<ClientRef> = None;
     let mut registry_c_owner = ClientRegistry::first();
     c = registry_c_owner.clone();
@@ -126,7 +126,7 @@ pub fn status_line_size(c: &ClientRef) -> u_int {
         }
     }
 }
-pub fn status_prompt_line_at(c: &ClientRef) -> u_int {
+pub(crate) fn status_prompt_line_at(c: &ClientRef) -> u_int {
     let mut s: Option<SessionRef> = c.attached_session().upgrade();
     let mut line: u_int = 0;
     let mut lines: u_int = 0;
@@ -143,7 +143,7 @@ pub fn status_prompt_line_at(c: &ClientRef) -> u_int {
     }
     line
 }
-pub fn status_get_range(c: &ClientRef, x: u_int, y: u_int) -> Option<style_range> {
+pub(crate) fn status_get_range(c: &ClientRef, x: u_int, y: u_int) -> Option<style_range> {
     c.borrow_status()
         .entries
         .get(y as usize)?
@@ -179,14 +179,14 @@ pub(crate) fn status_pop_screen(client: &ClientRef) {
         drop(active);
     }
 }
-pub fn status_init(sl: &mut status_line, width: u_int) {
+pub(crate) fn status_init(sl: &mut status_line, width: u_int) {
     for entry in &mut sl.entries {
         style_ranges_init(&mut entry.ranges);
     }
     screen_init(&mut sl.screen, width, 1, 0);
     sl.active = None;
 }
-pub fn status_free(sl: &mut status_line) {
+pub(crate) fn status_free(sl: &mut status_line) {
     for entry in &mut sl.entries {
         drop(std::mem::take(&mut entry.ranges));
         entry.expanded = None;
@@ -195,7 +195,7 @@ pub fn status_free(sl: &mut status_line) {
     drop(sl.active.take());
     drop(std::mem::take(&mut sl.screen));
 }
-pub fn status_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
+pub(crate) fn status_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
     let mut c: Option<ClientRef> = Some(c_owner.clone());
 
     let mut s: Option<SessionRef> = c
@@ -380,7 +380,7 @@ pub fn status_message_set(
         });
     }
 }
-pub fn status_message_clear(client: &ClientRef) {
+pub(crate) fn status_message_clear(client: &ClientRef) {
     client.clear_status_message();
 }
 
@@ -410,7 +410,7 @@ fn status_message_area(c: &ClientRef) -> (u_int, u_int) {
     };
     (x, width)
 }
-pub fn status_message_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
+pub(crate) fn status_message_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
     let mut msgfmt_session_value: Option<std::ffi::CString> = None;
 
     let mut c: Option<ClientRef> = Some(c_owner.clone());
@@ -571,7 +571,7 @@ pub fn status_prompt_set(
         });
     }
 }
-pub fn status_prompt_clear(c_owner: &ClientRef) {
+pub(crate) fn status_prompt_clear(c_owner: &ClientRef) {
     c_owner.clear_prompt();
 }
 
@@ -609,7 +609,7 @@ fn status_prompt_screen_line(c: &ClientRef) -> u_int {
     }
     height.wrapping_sub(1 as u_int)
 }
-pub fn status_prompt_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
+pub(crate) fn status_prompt_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
     let mut c: Option<ClientRef> = Some(c_owner.clone());
     let (terminal_width, terminal_height) = c_owner.terminal_size();
     let mut old_screen: screen = screen::empty();
@@ -672,11 +672,11 @@ pub fn status_prompt_redraw(c_owner: &ClientRef) -> ::core::ffi::c_int {
     drop(old_screen);
     i32::from(changed)
 }
-pub fn status_prompt_cursor(c: &ClientRef) -> (u_int, u_int) {
+pub(crate) fn status_prompt_cursor(c: &ClientRef) -> (u_int, u_int) {
     let y = status_prompt_screen_line(c);
     (c.borrow_status().prompt_cx, y)
 }
-pub fn status_prompt_key(
+pub(crate) fn status_prompt_key(
     c_owner: &ClientRef,
     mut key: key_code,
     m: Option<&mouse_event>,

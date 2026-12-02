@@ -5,19 +5,19 @@ use crate::grid::{
 };
 use crate::shared::abi::u_int;
 use crate::shared::grid::{GRID_HISTORY, grid, grid_cell};
-pub fn grid_view_get_cell(gd: &grid, px: u_int, py: u_int, gc: &mut grid_cell) {
+pub(crate) fn grid_view_get_cell(gd: &grid, px: u_int, py: u_int, gc: &mut grid_cell) {
     grid_get_cell(gd, px, gd.hsize.wrapping_add(py), gc);
 }
-pub fn grid_view_set_cell(gd: &mut grid, px: u_int, py: u_int, gc: &grid_cell) {
+pub(crate) fn grid_view_set_cell(gd: &mut grid, px: u_int, py: u_int, gc: &grid_cell) {
     grid_set_cell(gd, px, gd.hsize.wrapping_add(py), gc);
 }
-pub fn grid_view_set_padding(gd: &mut grid, px: u_int, py: u_int, bg: ::core::ffi::c_int) {
+pub(crate) fn grid_view_set_padding(gd: &mut grid, px: u_int, py: u_int, bg: ::core::ffi::c_int) {
     grid_set_padding(gd, px, gd.hsize.wrapping_add(py), bg);
 }
-pub fn grid_view_set_cells(gd: &mut grid, px: u_int, py: u_int, gc: &grid_cell, bytes: &[u8]) {
+pub(crate) fn grid_view_set_cells(gd: &mut grid, px: u_int, py: u_int, gc: &grid_cell, bytes: &[u8]) {
     grid_set_cells(gd, px, gd.hsize.wrapping_add(py), gc, bytes);
 }
-pub fn grid_view_clear_history(gd: &mut grid, bg: u_int) {
+pub(crate) fn grid_view_clear_history(gd: &mut grid, bg: u_int) {
     let visible = &gd.linedata[gd.hsize as usize..gd.hsize.wrapping_add(gd.sy) as usize];
     let last = visible
         .iter()
@@ -36,11 +36,11 @@ pub fn grid_view_clear_history(gd: &mut grid, bg: u_int) {
     }
     gd.hscrolled = 0;
 }
-pub fn grid_view_clear(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, ny: u_int, bg: u_int) {
+pub(crate) fn grid_view_clear(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, ny: u_int, bg: u_int) {
     py = gd.hsize.wrapping_add(py);
     grid_clear(gd, px, py, nx, ny, bg);
 }
-pub fn grid_view_scroll_region_up(gd: &mut grid, mut rupper: u_int, mut rlower: u_int, bg: u_int) {
+pub(crate) fn grid_view_scroll_region_up(gd: &mut grid, mut rupper: u_int, mut rlower: u_int, bg: u_int) {
     if gd.flags & GRID_HISTORY != 0 {
         grid_collect_history(gd, 0);
         if rupper == 0 && rlower == gd.sy.wrapping_sub(1) {
@@ -62,7 +62,7 @@ pub fn grid_view_scroll_region_up(gd: &mut grid, mut rupper: u_int, mut rlower: 
         );
     };
 }
-pub fn grid_view_scroll_region_down(
+pub(crate) fn grid_view_scroll_region_down(
     gd: &mut grid,
     mut rupper: u_int,
     mut rlower: u_int,
@@ -78,7 +78,7 @@ pub fn grid_view_scroll_region_down(
         bg,
     );
 }
-pub fn grid_view_insert_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int) {
+pub(crate) fn grid_view_insert_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int) {
     py = gd.hsize.wrapping_add(py);
     let sy = gd.hsize.wrapping_add(gd.sy);
     grid_move_lines(
@@ -89,7 +89,7 @@ pub fn grid_view_insert_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int
         bg,
     );
 }
-pub fn grid_view_insert_lines_region(
+pub(crate) fn grid_view_insert_lines_region(
     gd: &mut grid,
     mut rlower: u_int,
     mut py: u_int,
@@ -103,7 +103,7 @@ pub fn grid_view_insert_lines_region(
     let width = gd.sx;
     grid_clear(gd, 0, py.wrapping_add(ny2), width, ny.wrapping_sub(ny2), bg);
 }
-pub fn grid_view_delete_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int) {
+pub(crate) fn grid_view_delete_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int) {
     py = gd.hsize.wrapping_add(py);
     let sy = gd.hsize.wrapping_add(gd.sy);
     grid_move_lines(
@@ -116,7 +116,7 @@ pub fn grid_view_delete_lines(gd: &mut grid, mut py: u_int, ny: u_int, bg: u_int
     let width = gd.sx;
     grid_clear(gd, 0, sy.wrapping_sub(ny), width, ny, bg);
 }
-pub fn grid_view_delete_lines_region(
+pub(crate) fn grid_view_delete_lines_region(
     gd: &mut grid,
     mut rlower: u_int,
     mut py: u_int,
@@ -130,7 +130,7 @@ pub fn grid_view_delete_lines_region(
     let width = gd.sx;
     grid_clear(gd, 0, py.wrapping_add(ny2), width, ny.wrapping_sub(ny2), bg);
 }
-pub fn grid_view_insert_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, bg: u_int) {
+pub(crate) fn grid_view_insert_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, bg: u_int) {
     py = gd.hsize.wrapping_add(py);
     let sx = gd.sx;
     if px >= sx.wrapping_sub(1) {
@@ -146,7 +146,7 @@ pub fn grid_view_insert_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int
         );
     };
 }
-pub fn grid_view_delete_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, bg: u_int) {
+pub(crate) fn grid_view_delete_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int, bg: u_int) {
     py = gd.hsize.wrapping_add(py);
     let sx = gd.sx;
     grid_move_cells(
@@ -159,7 +159,7 @@ pub fn grid_view_delete_cells(gd: &mut grid, px: u_int, mut py: u_int, nx: u_int
     );
     grid_clear(gd, sx.wrapping_sub(nx), py, nx, 1, bg);
 }
-pub fn grid_view_string_cells_bytes(gd: &grid, py: u_int, nx: u_int) -> Vec<u8> {
+pub(crate) fn grid_view_string_cells_bytes(gd: &grid, py: u_int, nx: u_int) -> Vec<u8> {
     grid_string_cells_bytes(gd, 0, gd.hsize.wrapping_add(py), nx, None, 0, None)
 }
 
