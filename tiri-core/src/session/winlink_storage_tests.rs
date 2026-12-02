@@ -1,8 +1,5 @@
-use crate::shared::session::session;
-use crate::window::{
-    winlink_add, winlink_count, winlink_find_by_index, winlink_remove, winlink_shuffle_up,
-    winlink_stack_indices, winlink_stack_push, winlinks_minmax, winlinks_next, winlinks_reindex,
-};
+use crate::session::session;
+use crate::winlink::{winlink_add, winlink_count, winlink_find_by_index, winlink_remove, winlink_shuffle_up, winlink_stack_indices, winlink_stack_push, winlinks_minmax, winlinks_next, winlinks_reindex};
 use refbox::BorrowError;
 
 #[test]
@@ -25,14 +22,14 @@ fn moved_map_and_reindexed_owner_keep_identity_through_growth() {
         winlink_find_by_index(&old, 6)
     );
     assert!(!winlinks_next(&replacement.try_borrow().expect("live winlink")).is_alive());
-    while !crate::window::winlinks_is_empty(&old) {
+    while !crate::winlink::winlinks_is_empty(&old) {
         let node = winlinks_minmax(&old, -1);
         winlink_remove((node).clone());
     }
     assert_eq!(weak.try_borrow_mut().err(), Some(BorrowError::Dropped));
     assert_eq!(winlink_count(&head), 1);
     winlink_remove((replacement).clone());
-    assert!(crate::window::winlinks_is_empty(&head));
+    assert!(crate::winlink::winlinks_is_empty(&head));
 }
 
 #[test]
@@ -70,7 +67,7 @@ fn shuffle_moves_owners_without_losing_history_and_removal_clears_observers() {
     }
     assert!(winlink_stack_indices(&session_owner.borrow().lastw).is_empty());
     assert_eq!(weak.try_borrow_mut().err(), Some(BorrowError::Dropped));
-    assert!(crate::window::winlinks_is_empty(
+    assert!(crate::winlink::winlinks_is_empty(
         &session_owner.borrow().windows
     ));
 }
@@ -99,5 +96,5 @@ fn detached_winlink_does_not_keep_session_alive_and_can_be_removed_after_expiry(
         .upgrade()
         .is_none());
     winlink_remove(link.clone());
-    assert!(crate::window::winlinks_is_empty(&links));
+    assert!(crate::winlink::winlinks_is_empty(&links));
 }

@@ -1,7 +1,7 @@
 //! Terminal state owned by a client; only the tty module sees its fields.
 use crate::shared::abi::{size_t, time_t, u_int};
 use crate::shared::display::{screen_cursor_style, visible_ranges};
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::grid::grid_cell;
 use crate::shared::key::key_code;
 use crate::shared::terminal::TerminalAttributes;

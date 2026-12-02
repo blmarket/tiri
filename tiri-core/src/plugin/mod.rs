@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod defaults;
-pub mod git;
+pub(crate) mod git;
 mod host;
 #[cfg(test)]
 mod tests;

@@ -7,14 +7,15 @@ use super::{
 };
 use crate::format::bytes::format_bytes;
 use crate::format::FORMAT_TYPE_SESSION;
-use crate::format::{format_tree, FormatValue};
+use crate::shared::format::format_tree;
+use crate::format::FormatValue;
 use crate::server::server_check_marked;
 use crate::server_client::Client as _;
 use crate::server_client::ClientRegistry;
 use crate::shared::client::ClientRef;
 use crate::shared::session::{session_group, SessionRef};
 use crate::shared::window::{WINLINK_ACTIVITY, WINLINK_BELL, WINLINK_SILENCE};
-use crate::window::winlink_count;
+use crate::winlink::winlink_count;
 use std::io::Write as _;
 
 pub(super) fn format_value(
@@ -164,7 +165,7 @@ fn format_cb_session_stack(ft: &mut format_tree) -> Option<CString> {
         "{}",
         (s.current_winlink().try_borrow().expect("live winlink").idx) as u32
     ));
-    let mut wl = crate::window::winlink_stack_first(&s.lastw);
+    let mut wl = crate::winlink::winlink_stack_first(&s.lastw);
     while wl.is_alive() {
         write!(
             result,
@@ -172,7 +173,7 @@ fn format_cb_session_stack(ft: &mut format_tree) -> Option<CString> {
             (wl.try_borrow().expect("live winlink").idx) as u32
         )
         .expect("write to Vec");
-        wl = crate::window::winlink_stack_next(&s.lastw, wl.clone());
+        wl = crate::winlink::winlink_stack_next(&s.lastw, wl.clone());
     }
     Some(CString::new(result).expect("callback bytes contain no NUL"))
 }
@@ -420,13 +421,13 @@ fn format_cb_window_stack_index(ft: &mut format_tree) -> Option<CString> {
     let owner = ft.s.upgrade()?;
     let s = owner.borrow();
     let mut idx: u_int = 0;
-    let mut wl = crate::window::winlink_stack_first(&s.lastw);
+    let mut wl = crate::winlink::winlink_stack_first(&s.lastw);
     while wl.is_alive() {
         idx = idx.wrapping_add(1);
         if wl == ft.winlink_handle() {
             break;
         }
-        wl = crate::window::winlink_stack_next(&s.lastw, wl.clone());
+        wl = crate::winlink::winlink_stack_next(&s.lastw, wl.clone());
     }
     if !wl.is_alive() {
         return Some(c"0".to_owned());
@@ -438,7 +439,7 @@ fn format_cb_window_stack_index(ft: &mut format_tree) -> Option<CString> {
 mod tests {
     use crate::session::Duration;
     use crate::session::UNIX_EPOCH;
-    use crate::shared::session::session;
+    use crate::session::session;
     use crate::winlink::winlink_add;
     use crate::winlink::winlink_remove;
     use crate::winlink::winlink_stack_push;
@@ -469,7 +470,7 @@ mod tests {
     #[test]
     fn winlink_formats_expire_with_the_session_index_entry() {
         let owner = session::new();
-        let link = crate::window::winlink_add(&owner.borrow().windows, 7);
+        let link = crate::winlink::winlink_add(&owner.borrow().windows, 7);
         let mut ft_owner = format_create(None, None, 0, 0);
         let ft = &mut *ft_owner;
         ft.wl = link.clone();
@@ -478,7 +479,7 @@ mod tests {
             crate::format::format_expand_cstring(ft, c"#{window_index}").as_c_str(),
             c"7"
         );
-        crate::window::winlink_remove(link.clone());
+        crate::winlink::winlink_remove(link.clone());
         assert!(!ft.winlink_handle().is_alive());
         assert_eq!(
             crate::format::format_expand_cstring(ft, c"#{window_index}").as_c_str(),

@@ -23,7 +23,7 @@ use tiri_core::server_client::Client as _;
 use tiri_core::session::Session;
 use tiri_core::shared::abi::{time_t, u_char, u_int};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
-use tiri_core::shared::event::Timer;
+use tiri_core::reactor::Timer;
 use tiri_core::shared::job::{JOB_NOWAIT, JOB_SHOWSTDERR, JobCompletion, job};
 use tiri_core::shared::pane::window_pane;
 use tiri_core::shared::session::SessionRef;

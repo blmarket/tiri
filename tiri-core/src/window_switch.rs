@@ -48,7 +48,7 @@ use crate::shared::window::{window_mode, window_mode_entry, winlink, ModeDataRef
 use crate::sort::{sort_get_sessions, sort_get_winlinks};
 use crate::status::status_message_set;
 use crate::style::style_apply_with_options;
-use crate::window::winlink_find_by_index;
+use crate::winlink::winlink_find_by_index;
 use crate::window_pane::WindowPane as _;
 use std::ffi::{CStr, CString};
 

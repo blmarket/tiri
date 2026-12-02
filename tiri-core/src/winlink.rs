@@ -11,7 +11,7 @@ use crate::shared::abi::u_int;
 use crate::shared::limits::INT_MAX;
 use crate::shared::tree::{RB_INF, RB_NEGINF};
 use crate::shared::window::WINLINK_ALERTFLAGS;
-pub use crate::shared::window::{winlink, winlink_stack, winlinks};
+use crate::shared::window::{winlink, winlink_stack, winlinks};
 
 pub fn winlinks_minmax(head: &winlinks, direction: ::core::ffi::c_int) -> refbox::Weak<winlink> {
     let owner = head;

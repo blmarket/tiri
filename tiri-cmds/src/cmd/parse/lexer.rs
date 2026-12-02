@@ -4,7 +4,7 @@ use super::{ParseSession, RefCell};
 use std::ffi::{CStr, CString, c_char};
 use tiri_cmdparse::{Token, TokenText};
 use tiri_core::environ::environ_find;
-use tiri_core::shared::stdio::EOF;
+use libc::EOF;
 use tiri_sys::{user_home, user_home_by_name, user_id};
 use tiri_core::tmux::global_environ;
 

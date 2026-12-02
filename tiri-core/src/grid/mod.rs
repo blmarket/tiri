@@ -1,7 +1,7 @@
 //! Grid storage and cell operations, with viewport access and reader traversal.
 
 mod core;
-pub mod reader;
+pub(crate) mod reader;
 pub mod view;
 
 pub use self::core::{

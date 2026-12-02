@@ -6,7 +6,7 @@ use crate::grid::{
     grid_string_cells_bytes,
 };
 use crate::hyperlinks::hyperlinks_get;
-use crate::input::input_pending;
+use crate::window_pane::input_pending;
 use crate::screen::screen_reset_hyperlinks;
 use crate::shared::abi::{u_char, u_int};
 use crate::shared::colour::COLOUR_FLAG_256;

@@ -49,8 +49,6 @@ impl spawn_editor_state {
     }
 }
 
-pub use ::libc::IUTF8;
-
 pub const _PATH_DEFPATH: &std::ffi::CStr = c"/usr/bin:/bin";
 
 pub const _PATH_TMP: &std::ffi::CStr = c"/tmp/";

@@ -15,7 +15,8 @@ use super::{
 use crate::actions::stringify_argv;
 use crate::format::format_quote_shell_single;
 use crate::format::C2RustUnnamed_43;
-use crate::format::{format_tree, FormatValue, FORMAT_TYPE_PANE};
+use crate::shared::format::format_tree;
+use crate::format::{FormatValue, FORMAT_TYPE_PANE};
 use crate::grid::grid_get_line;
 use crate::grid::view::grid_view_get_cell;
 use crate::names::parse_window_name_cstring;

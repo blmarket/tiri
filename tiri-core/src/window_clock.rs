@@ -13,7 +13,7 @@ use crate::screen_write::{
 };
 use crate::shared::abi::{size_t, time_t, u_char, u_int};
 use crate::shared::client::ClientRef;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::grid::{GRID_FLAG_NOPALETTE, grid_cell, utf8_data};
 use crate::shared::key::key_code;
 use crate::shared::mouse::mouse_event;

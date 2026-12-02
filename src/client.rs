@@ -43,7 +43,7 @@ use tiri_core::shared::client::{
 };
 use tiri_core::shared::errno::ErrorText;
 use tiri_core::shared::posix_io::{STDERR_FILENO, WAIT_ANY, WNOHANG};
-use tiri_core::shared::posix_terminal::{ICRNL, ONLCR, OPOST, TCSANOW, VMIN, VTIME};
+use libc::{ICRNL, ONLCR, OPOST, TCSANOW, VMIN, VTIME};
 use tiri_core::shared::process::{PeerMessage, tmuxpeer, tmuxproc};
 use tiri_core::shared::signal::{ProcessSignal, SIGHUP, SIGTSTP};
 use tiri_sys::{

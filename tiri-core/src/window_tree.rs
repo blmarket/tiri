@@ -60,8 +60,8 @@ use crate::sort::{
 use crate::style::style_apply_with_options;
 use crate::text::search::contains;
 use crate::window::Window;
-use crate::window::WindowPane;
-use crate::window::{winlink_count, winlink_find_by_index, winlink_next, winlinks_minmax};
+use crate::window_pane::WindowPane;
+use crate::winlink::{winlink_count, winlink_find_by_index, winlink_next, winlinks_minmax};
 use crate::winlink::winlink_window;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
@@ -594,7 +594,7 @@ fn window_tree_build_items(
     let mut sg = refbox::Weak::new();
     let mut current = refbox::Weak::new();
     let mut i: u_int = 0;
-    current = crate::session::session_groups::for_session(&data.fs.s);
+    current = crate::shared::session::session_groups::for_session(&data.fs.s);
     let l = sort_get_sessions(sort_crit);
     let n = u_int::try_from(l.len()).expect("too many sessions for window tree");
     if n == 0 as u_int {
@@ -605,7 +605,7 @@ fn window_tree_build_items(
     while i < n {
         s = Some(l[i as usize].clone());
         if squash_groups != 0 && {
-            sg = crate::session::session_groups::for_session(
+            sg = crate::shared::session::session_groups::for_session(
                 &s.as_ref()
                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
             );

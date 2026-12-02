@@ -1,8 +1,5 @@
-use crate::shared::session::session;
-use crate::window::{
-    winlink_add, winlink_remove, winlink_stack_first, winlink_stack_indices, winlink_stack_next,
-    winlink_stack_push, winlink_stack_remove, winlinks_reindex,
-};
+use crate::session::session;
+use crate::winlink::{winlink_add, winlink_remove, winlink_stack_first, winlink_stack_indices, winlink_stack_next, winlink_stack_push, winlink_stack_remove, winlinks_reindex};
 use refbox::BorrowError;
 
 #[test]
@@ -33,7 +30,7 @@ fn visit_order_uses_weak_links_and_survives_index_change() {
 
     winlink_stack_remove(&mut stack, (first).clone());
     winlink_remove((first).clone());
-    assert!(crate::window::winlinks_is_empty(&links));
+    assert!(crate::winlink::winlinks_is_empty(&links));
 }
 
 #[test]

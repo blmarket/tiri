@@ -17,7 +17,7 @@ pub use crate::session_group::{
     session_group_add, session_group_attached_count, session_group_count, session_group_members,
     session_group_name, session_group_synchronize_from, session_group_synchronize_to,
 };
-pub use crate::shared::session::session_groups;
+use crate::shared::session::session_groups;
 pub use api::Session;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -36,7 +36,7 @@ use crate::server::{marked_pane, server_clear_marked};
 use crate::server_fn::server_lock_session;
 use crate::shared::abi::u_int;
 use crate::shared::environment::environ;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::limits::UINT_MAX;
 use crate::shared::pane::window_pane;
 use crate::shared::session::{SessionRef, SessionWeak};
@@ -47,11 +47,7 @@ use crate::shared::window::WindowRef;
 use crate::shared::window::WINLINK_ALERTFLAGS;
 use crate::shared::window::{winlink, winlink_stack, winlinks};
 use crate::tty::tty_update_window_offset;
-use crate::window::{
-    winlink_add, winlink_clear_flags, winlink_count, winlink_find_by_index, winlink_find_by_window,
-    winlink_find_by_window_id, winlink_next, winlink_previous, winlink_remove, winlink_set_window,
-    winlink_stack_push, winlink_stack_remove, winlinks_minmax, winlinks_next,
-};
+use crate::winlink::{winlink_add, winlink_clear_flags, winlink_count, winlink_find_by_index, winlink_find_by_window, winlink_find_by_window_id, winlink_next, winlink_previous, winlink_remove, winlink_set_window, winlink_stack_push, winlink_stack_remove, winlinks_minmax, winlinks_next};
 use crate::window_pane::WindowPane as _;
 use size::recalculate_size_state;
 use size::status_update_cache;
@@ -284,7 +280,7 @@ fn session_destroy(s_owner: &SessionRef, mut notify: ::core::ffi::c_int, from: &
     drop(lock_timer);
     session_group_remove(s_owner);
     s_owner.borrow_mut().lastw.clear();
-    while !s_owner.with_winlinks(crate::window::winlinks_is_empty) {
+    while !s_owner.with_winlinks(crate::winlink::winlinks_is_empty) {
         let wl = s_owner.with_winlinks(|links| winlinks_minmax(links, RB_NEGINF));
         events_fire_winlink(c"window-unlinked", wl.clone());
         winlink_remove(wl.clone());
@@ -407,7 +403,7 @@ fn session_is_linked(s: Option<&SessionRef>, w: &WindowRef) -> bool {
         next = w.next_winlink(Some(next));
     }
 
-    let group = crate::session::session_groups::for_session(
+    let group = crate::shared::session::session_groups::for_session(
         &s.map_or_else(std::rc::Weak::new, Rc::downgrade),
     );
     if !group.is_alive() {
@@ -580,7 +576,7 @@ fn session_synchronize_windows(source: &SessionRef, destination: &SessionRef) {
         !Rc::ptr_eq(source, destination),
         "synchronized sessions must be distinct"
     );
-    if source.with_winlinks(crate::window::winlinks_is_empty) {
+    if source.with_winlinks(crate::winlink::winlinks_is_empty) {
         return;
     }
     let current = destination.current_winlink();
@@ -631,13 +627,13 @@ fn session_synchronize_windows(source: &SessionRef, destination: &SessionRef) {
     }
 
     let mut old_history = std::mem::take(&mut destination.borrow_mut().lastw);
-    for index in crate::window::winlink_stack_indices(&old_history) {
+    for index in crate::winlink::winlink_stack_indices(&old_history) {
         let replacement = destination.with_winlinks(|links| winlink_find_by_index(links, index));
         if replacement.is_alive() {
-            crate::window::winlink_stack_append(&mut destination.borrow_mut().lastw, replacement);
+            crate::winlink::winlink_stack_append(&mut destination.borrow_mut().lastw, replacement);
         }
     }
-    while !crate::window::winlinks_is_empty(&old_windows) {
+    while !crate::winlink::winlinks_is_empty(&old_windows) {
         let old = winlinks_minmax(&old_windows, RB_NEGINF);
         let id = winlink_window(&old).expect("old window").id();
         let replacement = destination.with_winlinks(|links| winlink_find_by_window_id(links, id));
@@ -683,7 +679,7 @@ fn session_renumber_windows(s_owner: &SessionRef) {
         }
     }
     old_lastw = std::mem::take(&mut s_owner.borrow_mut().lastw);
-    for old_idx in crate::window::winlink_stack_indices(&old_lastw) {
+    for old_idx in crate::winlink::winlink_stack_indices(&old_lastw) {
         wl = winlink_find_by_index(&old_wins, old_idx);
         if !wl.is_alive() {
             continue;
@@ -691,7 +687,7 @@ fn session_renumber_windows(s_owner: &SessionRef) {
         let window = winlink_window(&wl).expect("live window");
         wl_new = s_owner.with_winlinks(|links| winlink_find_by_window(links, &window));
         if wl_new.is_alive() {
-            crate::window::winlink_stack_append(&mut s_owner.borrow_mut().lastw, (wl_new).clone());
+            crate::winlink::winlink_stack_append(&mut s_owner.borrow_mut().lastw, (wl_new).clone());
         }
     }
     if marked_idx != -(1 as ::core::ffi::c_int) {

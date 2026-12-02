@@ -23,7 +23,7 @@ use crate::grid::{
     grid_in_set, grid_line_length, grid_line_limit, grid_line_time, grid_peek_line,
     grid_unwrap_position, grid_wrap_position,
 };
-use crate::input::{input_init, input_parse_screen};
+use crate::window_pane::{input_init, input_parse_screen};
 use crate::job::{job_get_event, job_run};
 use crate::log::{fatal, fatalx, log_cstr, log_debug};
 use crate::options::OptionsScope;
@@ -47,7 +47,7 @@ use crate::shared::abi::ssize_t;
 use crate::shared::abi::{size_t, time_t, u_char, u_int, u_short, uint64_t};
 use crate::shared::client::ClientRef;
 use crate::shared::client::CLIENT_READONLY;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::format::format_tree;
 use crate::shared::grid::{
     GRID_ATTR_CHARSET, GRID_FLAG_EXTENDED, GRID_FLAG_NOPALETTE, GRID_FLAG_PADDING, GRID_FLAG_TAB,
@@ -64,7 +64,7 @@ use crate::shared::pane::PANE_REDRAW;
 use crate::shared::screen::screen;
 use crate::shared::screen_write::screen_write_ctx;
 use crate::shared::session::SessionRef;
-pub use crate::shared::window::{window_mode, window_mode_entry, winlink};
+use crate::shared::window::{window_mode, window_mode_entry, winlink};
 use crate::shared::window::{window_mode_screen_cb, ModeDataRef, WindowRef};
 use crate::status::status_message_set;
 use crate::style::{style_apply_with_options, style_apply_with_options_lazy};
@@ -364,7 +364,7 @@ pub type C2RustUnnamed_49 = ::core::ffi::c_uint;
 pub type C2RustUnnamed_50 = ::core::ffi::c_uint;
 pub type window_copy_line_numbers = ::core::ffi::c_uint;
 
-pub use ::libc::REG_NOTBOL;
+use ::libc::REG_NOTBOL;
 pub static window_copy_mode: window_mode = {
     window_mode {
         name: c"copy-mode",

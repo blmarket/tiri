@@ -199,7 +199,7 @@ pub trait Client {
     fn has_input_requests(&self) -> bool;
     /// Select in client-index order; no Client borrow spans parser replies or
     /// explicit request cleanup (which itself removes index observations).
-    fn reply_input_request(&self, reply: crate::input::InputRequestReply<'_>);
+    fn reply_input_request(&self, reply: crate::window_pane::InputRequestReply<'_>);
     fn cancel_input_requests(&self);
     fn remember_session(&self);
     fn previous_session(&self) -> SessionWeak;
@@ -277,7 +277,7 @@ pub trait Client {
     fn schedule_format_cycle(&self, interval_ms: i32);
     fn refresh_terminal_size(&self);
     /// Query the owned descriptor without exposing it to terminal consumers.
-    fn query_terminal_size(&self) -> Option<crate::shared::posix_terminal::winsize>;
+    fn query_terminal_size(&self) -> Option<libc::winsize>;
     /// Draw from the current status screen and terminal under one Client borrow.
     /// Clipping/overlay callbacks must have completed before calling this.
     fn draw_status_line(&self, row: u32, x: u32, width: u32, y: u32);
@@ -429,13 +429,13 @@ impl Client for ClientRef {
     fn has_input_requests(&self) -> bool {
         !self.borrow().input_requests.is_empty()
     }
-    fn reply_input_request(&self, reply: crate::input::InputRequestReply<'_>) {
+    fn reply_input_request(&self, reply: crate::window_pane::InputRequestReply<'_>) {
         let requests = self.borrow().input_requests.clone();
-        crate::input::input_reply_observed_requests(requests, reply);
+        crate::window_pane::input_reply_observed_requests(requests, reply);
     }
     fn cancel_input_requests(&self) {
         let requests = std::mem::take(&mut self.borrow_mut().input_requests);
-        crate::input::input_cancel_observed_requests(requests);
+        crate::window_pane::input_cancel_observed_requests(requests);
     }
     fn borrow_terminal(&self) -> std::cell::Ref<'_, tty> {
         std::cell::Ref::map(self.borrow(), |state| &state.tty)
@@ -1228,7 +1228,7 @@ impl Client for ClientRef {
         self.borrow().tty.size()
     }
 
-    fn query_terminal_size(&self) -> Option<crate::shared::posix_terminal::winsize> {
+    fn query_terminal_size(&self) -> Option<libc::winsize> {
         let state = self.borrow();
         crate::shared::terminal::read_size(state.fd.as_ref()?.as_fd()).ok()
     }
@@ -1256,7 +1256,7 @@ impl Client for ClientRef {
     }
 
     fn prepare_pane_render(&self, context: &mut tty_ctx, pane: &Rc<RefCell<window_pane>>) -> i32 {
-        use crate::window::WindowPane;
+        use crate::window_pane::WindowPane;
         let session = self
             .attached_session()
             .upgrade()
@@ -1266,7 +1266,7 @@ impl Client for ClientRef {
         let matches = if invisible {
             session.with_winlinks(|links| {
                 let mut link =
-                    crate::window::winlinks_minmax(links, crate::shared::tree::RB_NEGINF);
+                    crate::winlink::winlinks_minmax(links, crate::shared::tree::RB_NEGINF);
                 while link.is_alive() {
                     if link
                         .try_borrow()
@@ -1276,7 +1276,7 @@ impl Client for ClientRef {
                     {
                         return true;
                     }
-                    link = crate::window::winlink_next(&link);
+                    link = crate::winlink::winlink_next(&link);
                 }
                 false
             })
@@ -1379,5 +1379,5 @@ mod tests {
             }
         }
     }
-    use crate::shared::client::client;
+    use crate::server_client::client;
 }

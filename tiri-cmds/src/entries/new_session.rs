@@ -24,9 +24,8 @@ use crate::shared::command::{
 };
 use std::ffi::{CStr, CString};
 use tiri_core::options::options;
-use tiri_core::session::{
-    Session, session_group_add, session_group_synchronize_to, session_groups,
-};
+use tiri_core::session::{Session, session_group_add, session_group_synchronize_to};
+use tiri_core::shared::session::session_groups;
 use tiri_core::shared::abi::{u_char, u_int, uint64_t};
 use tiri_core::shared::client::{CLIENT_ATTACHED, CLIENT_CONTROL, ClientRef};
 use tiri_core::shared::environment::environ;
@@ -39,7 +38,7 @@ use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::vis::{VIS_CSTYLE, VIS_NL, VIS_OCTAL, VIS_TAB};
 use tiri_core::text::utf8::utf8_stravis_cstring;
 use tiri_core::tmux::{check_name, clean_name_cstring};
-use tiri_core::window::winlinks_minmax;
+use tiri_core::winlink::winlinks_minmax;
 
 pub const NEW_SESSION_TEMPLATE: &std::ffi::CStr = c"#{session_name}:";
 pub static cmd_new_session_entry: cmd_entry = {
@@ -252,7 +251,7 @@ async fn cmd_new_session_exec(
                 if groupwith.is_none() {
                     sg = session_groups::find(group);
                 } else {
-                    sg = tiri_core::session::session_groups::for_session(
+                    sg = tiri_core::shared::session::session_groups::for_session(
                         &groupwith
                             .as_ref()
                             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),

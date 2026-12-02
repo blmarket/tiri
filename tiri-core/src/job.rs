@@ -23,7 +23,7 @@ use crate::shared::job::{
 };
 use crate::shared::job::{JOB_DEFAULTSHELL, JOB_KEEPWRITE, JOB_NOWAIT, JOB_PTY, JOB_SHOWSTDERR};
 use crate::shared::posix_io::{_PATH_BSHELL, _PATH_DEVNULL, STDERR_FILENO, WNOHANG};
-use crate::shared::posix_terminal::winsize;
+use libc::winsize;
 use crate::shared::session::SessionRef;
 use crate::shared::signal::{SIGCONT, SIGTERM, SIGTTIN, SIGTTOU};
 use crate::tmux::{checkshell, find_home_cstr, setblocking, shell_argv0_cstring};
@@ -54,7 +54,7 @@ fn job_completion(job: &job) -> JobCompletion {
         output,
     }
 }
-pub use ::libc::O_RDWR;
+use ::libc::O_RDWR;
 
 thread_local! {
     static JOBS: std::cell::RefCell<jobs> = const {

@@ -14,7 +14,7 @@ use crate::shared::window::{
 };
 use crate::text::numbers::scan_u32_pair;
 use crate::tty::tty_update_window_offset;
-use crate::window::windows;
+use crate::shared::window::windows;
 use crate::window::Window as _;
 use crate::winlink::winlink_window;
 

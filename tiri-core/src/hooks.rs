@@ -31,7 +31,7 @@ use crate::shared::key::key_event;
 use crate::shared::pane::window_pane;
 use crate::shared::session::SessionRef;
 use crate::shared::window::{WindowRef, WindowWeak};
-use crate::window::WindowPane;
+use crate::window_pane::WindowPane;
 use crate::winlink::winlink_window;
 use std::ffi::{CStr, CString};
 use std::rc::Rc;

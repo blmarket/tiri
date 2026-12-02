@@ -41,7 +41,7 @@ use crate::shared::status::message_list;
 use crate::text::utf8::utf8_update_width_cache;
 use crate::tmux::{get_timer, set_start_time, socket_path_cstr};
 
-use crate::window::windows;
+use crate::shared::window::windows;
 use crate::window_pane::WindowPane as _;
 use std::time::{Duration, SystemTime};
 
@@ -57,7 +57,7 @@ use crate::shared::abi::__mode_t;
 use crate::shared::abi::{pid_t, time_t, u_int, uint64_t};
 use crate::shared::client::{CLIENT_DEFAULTSOCKET, CLIENT_NOFORK};
 use crate::shared::errno::ErrorText;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::pane::window_pane;
 use crate::shared::posix_io::{S_IRWXU, WAIT_ANY, WNOHANG};
 use crate::shared::process::tmuxproc;
@@ -69,7 +69,7 @@ pub type mode_t = __mode_t;
 
 pub const ACCESSPERMS: mode_t = S_IRWXU | S_IRWXG | S_IRWXO;
 
-pub use ::libc::{
+use ::libc::{
     ECONNABORTED, EMFILE, ENFILE, S_IRGRP, S_IROTH, S_IRUSR, S_IRWXG, S_IRWXO, S_IXGRP, S_IXOTH,
     S_IXUSR, WUNTRACED,
 };

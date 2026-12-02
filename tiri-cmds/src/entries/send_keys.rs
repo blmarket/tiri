@@ -30,7 +30,7 @@ use tiri_core::shared::window::{window_mode_entry, winlink};
 use tiri_core::actions::mouse_pane as cmd_mouse_pane;
 use tiri_core::text::numbers::strtol_prefix;
 use tiri_core::text::utf8::{utf8_from_data, utf8_fromcstr_vec};
-use tiri_core::window::WindowPane;
+use tiri_core::window_pane::WindowPane;
 
 pub static cmd_send_keys_entry: cmd_entry = {
     cmd_entry {

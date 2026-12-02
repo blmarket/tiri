@@ -61,8 +61,7 @@ pub fn environ_iter(env: &environ) -> impl Iterator<Item = &environ_entry> {
     env.entries()
 }
 
-pub use crate::shared::environment::ENVIRON_HIDDEN;
-pub use crate::shared::environment::{environ, environ_entry};
+use crate::shared::environment::{environ, environ_entry, ENVIRON_HIDDEN};
 
 pub fn environ_create() -> Box<environ> {
     Box::default()

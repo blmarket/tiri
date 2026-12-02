@@ -1,7 +1,7 @@
 //! Side effects of option changes.
 use super::store::options_get_number;
 use crate::alerts::alerts_reset_all;
-use crate::input::input_set_buffer_size;
+use crate::window_pane::input_set_buffer_size;
 use crate::log::{log_cstr, log_debug};
 use crate::options::OptionsScope;
 use crate::resize::recalculate_sizes;
@@ -21,7 +21,9 @@ use crate::tty::tty_invalidate;
 use crate::tty::tty_keys_build;
 
 use crate::shared::abi::size_t;
-use crate::window::{windows, Window, WindowPane};
+use crate::shared::window::windows;
+use crate::window::Window;
+use crate::window_pane::WindowPane;
 use std::ffi::CStr;
 
 pub fn options_push_changes(name: &CStr) {

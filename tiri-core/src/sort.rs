@@ -26,7 +26,7 @@ use crate::window::Window as _;
 use crate::window_pane::WindowPane as _;
 use std::cmp::Ordering;
 
-use crate::window::{winlink_next, winlinks_minmax};
+use crate::winlink::{winlink_next, winlinks_minmax};
 
 pub(super) fn sort_ordering(result: ::core::ffi::c_int, reversed: ::core::ffi::c_int) -> Ordering {
     let ordering = result.cmp(&0);

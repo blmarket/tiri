@@ -305,7 +305,7 @@ impl PaletteSource {
     /// The callback must not reenter the pane, dispatch model callbacks, or
     /// retain any pointer/reference into the palette after returning.
     pub fn with_palette<R>(&self, read: impl FnOnce(Option<&colour_palette>) -> R) -> R {
-        use crate::window::WindowPane;
+        use crate::window_pane::WindowPane;
         match self {
             Self::None => read(None),
             Self::Pane(observer) => {

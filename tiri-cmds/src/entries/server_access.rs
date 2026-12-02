@@ -12,7 +12,7 @@ use tiri_core::server_acl::{
 };
 use tiri_core::shared::abi::{id_t, u_char, u_int};
 use tiri_core::shared::client::{ClientRef, ClientWeak};
-use tiri_core::shared::server_acl::SERVER_ACL_IS_GROUP;
+use tiri_core::server_acl::SERVER_ACL_IS_GROUP;
 use tiri_sys::{group_id_by_name, user_id, user_id_by_name};
 pub static cmd_server_access_entry: cmd_entry = {
     cmd_entry {

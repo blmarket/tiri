@@ -7,7 +7,7 @@ use std::ffi::CString;
 
 use super::abi::{u_int, uint64_t};
 use super::colour::colour_palette;
-use super::event::Timer;
+use crate::reactor::Timer;
 use super::grid::{grid_cell, utf8_data};
 use super::pane::window_pane;
 pub const INPUT_REQUEST_QUEUE: input_request_type = 2;

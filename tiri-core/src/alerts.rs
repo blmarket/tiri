@@ -4,7 +4,9 @@ use crate::session::Session;
 use crate::shared::session::SessionRef;
 use crate::shared::tree::RB_NEGINF;
 use crate::shared::window::WindowRef;
-use crate::window::{windows, winlink_next, winlinks_minmax, Window};
+use crate::shared::window::windows;
+use crate::winlink::{winlink_next, winlinks_minmax};
+use crate::window::Window;
 use crate::winlink::winlink_window;
 use std::collections::VecDeque;
 

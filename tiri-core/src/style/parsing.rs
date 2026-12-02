@@ -7,8 +7,8 @@ use crate::log::{fatalx, log_bytes, log_debug};
 use crate::shared::abi::{u_char, u_int, u_short};
 use crate::shared::grid::{GRID_ATTR_NOATTR, grid_cell, utf8_data};
 use crate::shared::hyperlinks::hyperlinks_uri;
-pub use crate::shared::limits::UINT_MAX;
-pub use crate::shared::pane::{
+use crate::shared::limits::UINT_MAX;
+use crate::shared::pane::{
     PANE_SCROLLBARS_CHARACTER, PANE_SCROLLBARS_DEFAULT_PADDING, PANE_SCROLLBARS_DEFAULT_WIDTH,
 };
 use crate::shared::style::{

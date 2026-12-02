@@ -27,7 +27,7 @@ use tiri_sys::regex::RegexStorage;
 
 use crate::server_client::Client as _;
 use crate::server_fn::server_status_client;
-use crate::session::session_groups;
+use crate::shared::session::session_groups;
 use crate::session::{sessions, Session};
 use crate::shared::client::ClientRef;
 use crate::shared::session::SessionRef;
@@ -39,7 +39,7 @@ use crate::status::status_get_range;
 use crate::style::colour::{colour_force_rgb, colour_format_escape_for_client, colour_parse_cstr};
 use crate::text::utf8::{utf8_cstrhas, utf8_pad_cstring, utf8_set, utf8_tocstr_cstring};
 use crate::tmux::{get_timer, getversion, global_environ, socket_path_cstr, start_time};
-use crate::window::{winlink_find_by_window, winlink_next, winlinks_minmax};
+use crate::winlink::{winlink_find_by_window, winlink_next, winlinks_minmax};
 use crate::window_buffer::window_buffer_mode;
 use crate::window_client::window_client_mode;
 use crate::window_pane::WindowPane as _;
@@ -52,7 +52,7 @@ use crate::shared::abi::{time_t, u_char, u_int, uint64_t};
 use crate::shared::client::CLIENT_UNATTACHEDFLAGS;
 use crate::shared::environment::ENVIRON_HIDDEN;
 use crate::shared::environment::{environ, environ_entry};
-pub use crate::shared::format::{
+use crate::shared::format::{
     format_entry, format_entry_tree, format_job, format_job_tree, format_tree, format_type,
 };
 use crate::shared::format::{
@@ -217,7 +217,7 @@ pub const SUBTRACT: C2RustUnnamed_44 = 1;
 pub const ADD: C2RustUnnamed_44 = 0;
 pub type C2RustUnnamed_44 = ::core::ffi::c_uint;
 
-pub use ::libc::REG_NOSUB;
+use ::libc::REG_NOSUB;
 pub const INT64_MAX: ::core::ffi::c_long = 9223372036854775807 as ::core::ffi::c_long;
 
 const format_upper: [Option<&CStr>; 26] = [

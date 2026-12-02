@@ -15,7 +15,8 @@ use tiri_core::shared::format::FORMAT_NONE;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::window::{WINLINK_ALERTFLAGS, winlink};
-use tiri_core::window::{Window as _, winlink_next, winlinks_minmax};
+use tiri_core::window::Window as _;
+use tiri_core::winlink::{winlink_next, winlinks_minmax};
 pub static cmd_kill_session_entry: cmd_entry = {
     cmd_entry {
         name: c"kill-session",
@@ -76,7 +77,7 @@ async fn cmd_kill_session_exec(
     } else if args_has(args, 'a' as i32 as u_char) != 0 {
         return cmd_kill_session_all(self_0, cmd_ctx, execution_client, command_target, filter);
     } else if args_has(args, 'g' as i32 as u_char) != 0 && {
-        sg = tiri_core::session::session_groups::for_session(&std::rc::Rc::downgrade(&source));
+        sg = tiri_core::shared::session::session_groups::for_session(&std::rc::Rc::downgrade(&source));
         sg.is_alive()
     } {
         for session_owner in tiri_core::session::session_group_members(&sg) {

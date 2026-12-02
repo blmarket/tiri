@@ -5,7 +5,7 @@ use super::grid::{grid_cell, GridArray};
 use super::pane::window_pane;
 use super::screen::screen;
 use super::tty::tty_ctx;
-use crate::window::WindowPane;
+use crate::window_pane::WindowPane;
 use std::collections::VecDeque;
 
 /// Element of the screen-owned boxed write-list slice.

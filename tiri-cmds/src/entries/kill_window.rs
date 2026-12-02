@@ -16,7 +16,7 @@ use tiri_core::shared::format::FORMAT_NONE;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::window::winlink;
-use tiri_core::window::{winlink_next, winlinks_minmax, winlinks_next, winlinks_prev};
+use tiri_core::winlink::{winlink_next, winlinks_minmax, winlinks_next, winlinks_prev};
 pub static cmd_kill_window_entry: cmd_entry = {
     cmd_entry {
         name: c"kill-window",

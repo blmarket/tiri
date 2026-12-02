@@ -24,9 +24,8 @@ use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::window::winlink;
 use tiri_core::tmux::{check_name, clean_name_cstring};
-use tiri_core::window::{
-    Window as _, winlink_find_by_index, winlink_next, winlink_shuffle_up, winlinks_minmax,
-};
+use tiri_core::window::Window as _;
+use tiri_core::winlink::{winlink_find_by_index, winlink_next, winlink_shuffle_up, winlinks_minmax};
 use tiri_core::winlink::winlink_window;
 
 pub const NEW_WINDOW_TEMPLATE: &std::ffi::CStr = c"#{session_name}:#{window_index}.#{pane_index}";

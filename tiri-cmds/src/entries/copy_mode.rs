@@ -14,7 +14,7 @@ use tiri_core::shared::key::{
 };
 use tiri_core::shared::session::SessionRef;
 use tiri_core::actions::mouse_pane as cmd_mouse_pane;
-use tiri_core::window::WindowPane;
+use tiri_core::window_pane::WindowPane;
 use tiri_core::window_clock::window_clock_mode;
 use tiri_core::window_copy::{
     window_copy_mode, window_copy_pagedown, window_copy_pageup, window_copy_scroll,

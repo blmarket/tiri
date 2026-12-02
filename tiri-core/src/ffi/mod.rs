@@ -4,7 +4,7 @@
 //! implemented in Rust except `utf8proc.rs::codepoint_width`.
 //! Keep provider signatures C-compatible, including variadics and nullable callbacks.
 
-pub mod ncurses;
+pub(crate) mod ncurses;
 #[cfg(target_os = "linux")]
-pub mod utempter;
-pub mod utf8proc;
+pub(crate) mod utempter;
+pub(crate) mod utf8proc;

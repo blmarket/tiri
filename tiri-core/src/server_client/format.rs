@@ -118,7 +118,7 @@ fn number(value: impl std::fmt::Display) -> CString {
 #[cfg(test)]
 mod tests {
     use crate::server_client::format_create;
-    use crate::shared::client::client;
+    use crate::server_client::client;
     use super::{CString, Client, FormatValue, Rc};
 
     #[test]

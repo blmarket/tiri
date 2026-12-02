@@ -95,7 +95,7 @@ use crate::shared::colour::{
     client_theme, COLOUR_FLAG_THEME, COLOUR_THEME_COUNT, THEME_DARK, THEME_LIGHT, THEME_UNKNOWN,
 };
 use crate::shared::environment::environ_entry;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::format::format_tree;
 use crate::shared::format::{FORMAT_NOJOBS, FORMAT_NONE};
 use crate::shared::key::KEY_BINDING_REPEAT;
@@ -156,8 +156,8 @@ use crate::tty::{
     tty_set_progress_bar, tty_set_size, tty_set_title, tty_start_tty, tty_stop_tty, tty_sync_end,
     tty_update_client_offset, tty_update_mode, tty_window_offset,
 };
-use crate::window::windows;
-use crate::window::winlink_find_by_index;
+use crate::shared::window::windows;
+use crate::winlink::winlink_find_by_index;
 use crate::window_copy::{window_copy_add, window_view_mode};
 use crate::window_visible::{window_position_is_visible, window_visible_ranges};
 use libc::EINTR;

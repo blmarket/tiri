@@ -18,7 +18,7 @@ pub fn window_visible_ranges(
     width: u32,
     ranges: &mut Vec<visible_range>,
 ) {
-    use crate::window::WindowPane;
+    use crate::window_pane::WindowPane;
     <std::rc::Rc<std::cell::RefCell<window_pane>> as WindowPane>::visible_ranges(
         pane, x, y, width, ranges,
     );

@@ -12,7 +12,9 @@ use crate::shared::abi::u_int;
 use crate::shared::client::ClientRef;
 use crate::shared::events::{event_payload, events_callback};
 use crate::shared::format::FORMAT_NONE;
-use crate::window::{winlink_find_by_window_id, Window, WindowPane};
+use crate::winlink::winlink_find_by_window_id;
+use crate::window::Window;
+use crate::window_pane::WindowPane;
 use crate::winlink::winlink_window;
 use std::{ffi::CStr, rc::Rc};
 

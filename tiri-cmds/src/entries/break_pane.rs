@@ -29,7 +29,7 @@ use tiri_core::shared::target::Target as cmd_find_state;
 
 use tiri_core::shared::window::winlink;
 use tiri_core::tmux::{check_name, clean_name_cstring};
-use tiri_core::window::{winlink_find_by_index, winlink_find_by_window, winlink_shuffle_up};
+use tiri_core::winlink::{winlink_find_by_index, winlink_find_by_window, winlink_shuffle_up};
 use tiri_core::window_pane::WindowPane as _;
 
 pub const BREAK_PANE_TEMPLATE: &std::ffi::CStr = c"#{session_name}:#{window_index}.#{pane_index}";

@@ -9,7 +9,7 @@ use crate::shared::format::FORMAT_WINDOW;
 use crate::shared::window::WindowRef;
 use crate::tmux::clean_name_cstring;
 use crate::window::Window as _;
-use crate::window::WindowPane as _;
+use crate::window_pane::WindowPane as _;
 use std::ffi::{CStr, CString};
 use std::time::{Duration, Instant};
 

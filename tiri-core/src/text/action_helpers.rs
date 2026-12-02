@@ -7,7 +7,7 @@ use crate::shared::mouse::mouse_event;
 use crate::shared::pane::window_pane;
 use crate::shared::session::SessionRef;
 use crate::shared::window::winlink;
-use crate::window::winlink_find_by_window;
+use crate::winlink::winlink_find_by_window;
 use crate::window::Window as _;
 use crate::window_pane::WindowPane as _;
 use crate::winlink::winlink_window;
@@ -159,7 +159,7 @@ pub fn mouse_window(m: &mouse_event, sp: Option<&mut Option<SessionRef>>) -> ref
     if m.w == -(1 as ::core::ffi::c_int) {
         wl = s.as_ref().expect("live session").current_winlink();
     } else {
-        let Some(window) = crate::window::windows::resolve(m.w as u_int) else {
+        let Some(window) = crate::shared::window::windows::resolve(m.w as u_int) else {
             return refbox::Weak::new();
         };
         wl = s

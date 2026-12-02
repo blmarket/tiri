@@ -86,7 +86,7 @@ pub struct msg_write_done {
     pub error: ::core::ffi::c_int,
 }
 
-pub use ::libc::{EBADF, EIO};
+use ::libc::{EBADF, EIO};
 
 int_message! {
     msg_read_open { stream, fd }

@@ -2,7 +2,7 @@ use crate::hyperlinks::hyperlinks_get;
 use crate::log::{fatalx, log_debug};
 use crate::server::current_time;
 use crate::shared::abi::{__time_t, time_t, u_char, u_int, u_short};
-pub use crate::shared::colour::{COLOUR_FLAG_256, COLOUR_FLAG_RGB, COLOUR_FLAG_THEME};
+use crate::shared::colour::{COLOUR_FLAG_256, COLOUR_FLAG_RGB, COLOUR_FLAG_THEME};
 use crate::shared::grid::{
     GRID_ATTR_BLINK, GRID_ATTR_BRIGHT, GRID_ATTR_CHARSET, GRID_ATTR_DIM, GRID_ATTR_HIDDEN,
     GRID_ATTR_ITALICS, GRID_ATTR_OVERLINE, GRID_ATTR_REVERSE, GRID_ATTR_STRIKETHROUGH,
@@ -16,8 +16,8 @@ use crate::shared::grid::{
     grid, grid_cell, grid_cell_entry, grid_cell_entry_data, grid_cell_entry_storage,
     grid_extd_entry, grid_line, utf8_char, utf8_data,
 };
-pub use crate::shared::limits::UINT_MAX;
-pub use crate::shared::screen::screen;
+use crate::shared::limits::UINT_MAX;
+use crate::shared::screen::screen;
 use crate::style::colour::{colour_split_rgb, colour_theme_terminal_colour};
 use crate::text::utf8::{
     utf8_build_one, utf8_cstrhas, utf8_from_data, utf8_has_whitespace, utf8_set, utf8_to_data,

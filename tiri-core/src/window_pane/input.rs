@@ -50,7 +50,8 @@ use crate::shared::colour::COLOUR_FLAG_256;
 use crate::shared::display::{
     SCREEN_CURSOR_BAR, SCREEN_CURSOR_BLOCK, SCREEN_CURSOR_DEFAULT, SCREEN_CURSOR_UNDERLINE,
 };
-use crate::shared::event::{Timer, bufferevent};
+use crate::reactor::Timer;
+use crate::shared::event::bufferevent;
 use crate::shared::grid::{
     GRID_ATTR_ALL_UNDERSCORE, GRID_ATTR_BLINK, GRID_ATTR_BRIGHT, GRID_ATTR_CHARSET, GRID_ATTR_DIM,
     GRID_ATTR_HIDDEN, GRID_ATTR_ITALICS, GRID_ATTR_OVERLINE, GRID_ATTR_REVERSE,
@@ -86,7 +87,8 @@ use crate::style::colour::{
 use crate::text::utf8::{utf8_append, utf8_copy, utf8_isvalid, utf8_open, utf8_set};
 use crate::tmux::{get_timer, getversion};
 use crate::tty::tty_set_selection;
-use crate::window::{Window as _, WindowPane};
+use crate::window::Window as _;
+use crate::window_pane::WindowPane;
 use ::core::ffi::{c_int, c_uint};
 use std::collections::VecDeque;
 use std::ffi::CStr;

@@ -18,7 +18,7 @@ use tiri_core::shared::abi::u_char;
 use tiri_core::shared::session::SessionRef;
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::window::winlink;
-use tiri_core::window::winlink_shuffle_up;
+use tiri_core::winlink::winlink_shuffle_up;
 pub static cmd_move_window_entry: cmd_entry = {
     cmd_entry {
         name: c"move-window",

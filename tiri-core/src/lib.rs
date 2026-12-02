@@ -40,7 +40,6 @@ mod fuzzy;
 pub mod grid;
 pub mod hooks;
 pub mod hyperlinks;
-mod input;
 pub mod input_keys;
 pub mod job;
 pub mod json;

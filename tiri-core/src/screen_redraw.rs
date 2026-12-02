@@ -38,11 +38,11 @@ use crate::style::style_apply_with_options;
 use crate::text::utf8::utf8_set;
 use crate::tty::tty_draw_line;
 use crate::tty::{tty_cell, tty_cursor, tty_puts, tty_reset, tty_sync_start, tty_update_mode};
-use crate::window::windows;
+use crate::shared::window::windows;
 use crate::window::Window as _;
 use crate::winlink::winlink_window;
 
-use crate::window::WindowPane;
+use crate::window_pane::WindowPane;
 use crate::window_border::{window_get_border_cell, window_get_fill_cell};
 
 pub const REDRAW_SPAN_MENU: redraw_span_type = 6;

@@ -1,5 +1,5 @@
 use crate::session::sessions;
-use crate::shared::session::session;
+use crate::session::session;
 use crate::shared::session::SessionRef;
 use std::ffi::CStr;
 use std::rc::Rc;

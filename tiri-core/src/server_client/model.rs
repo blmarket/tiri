@@ -12,7 +12,7 @@ use crate::shared::colour::client_theme;
 use crate::shared::control::control_state;
 use crate::shared::display::progress_bar;
 use crate::shared::environment::environ;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::format::format_job_tree;
 use crate::shared::key::{key_code, key_table};
 use crate::shared::mouse::mouse_event;
@@ -21,7 +21,8 @@ use crate::shared::redraw::redraw_scene;
 use crate::shared::status::status_line;
 use crate::tty::tty;
 
-use crate::shared::client::{client_exit_type, client_files};
+use crate::shared::client::client_exit_type;
+use crate::file::client_files;
 pub type MouseDragUpdate = Box<dyn FnMut(&mut mouse_event)>;
 pub type MouseDragRelease = Box<dyn FnOnce(&mut mouse_event)>;
 pub struct client {

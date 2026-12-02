@@ -22,7 +22,7 @@ use tiri_core::shared::sort::{SORT_ACTIVITY, SORT_END, sort_criteria, sort_order
 use tiri_core::shared::tree::RB_NEGINF;
 use tiri_core::shared::window::winlink;
 use tiri_core::sort::{sort_get_panes_window, sort_order_from_string};
-use tiri_core::window::{winlink_next, winlinks_minmax};
+use tiri_core::winlink::{winlink_next, winlinks_minmax};
 pub static cmd_list_panes_entry: cmd_entry = {
     cmd_entry {
         name: c"list-panes",

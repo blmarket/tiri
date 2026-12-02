@@ -18,10 +18,8 @@ use tiri_core::actions::{
     mouse_pane as cmd_mouse_pane, mouse_window as cmd_mouse_window,
 };
 use tiri_sys::fnmatch;
-use tiri_core::window::{
-    Window, winlink_find_by_index, winlink_next, winlink_next_by_number,
-    winlink_previous_by_number, winlinks_minmax,
-};
+use tiri_core::window::Window;
+use tiri_core::winlink::{winlink_find_by_index, winlink_next, winlink_next_by_number, winlink_previous_by_number, winlinks_minmax};
 use tiri_core::window_pane::WindowPane as _;
 use tiri_core::winlink::winlink_window;
 

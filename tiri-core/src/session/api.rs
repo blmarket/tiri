@@ -292,7 +292,7 @@ impl Session for SessionRef {
         }
         while last > index {
             let link = winlink_find_by_index(&state.windows, last - 1);
-            crate::window::winlinks_reindex(&state.windows, link, last);
+            crate::winlink::winlinks_reindex(&state.windows, link, last);
             last -= 1;
         }
         index
@@ -385,7 +385,7 @@ impl Session for SessionRef {
 #[cfg(test)]
 mod tests {
     use crate::session::status_update_cache;
-    use crate::shared::session::session;
+    use crate::session::session;
     use super::{CString, Session};
 
     #[test]

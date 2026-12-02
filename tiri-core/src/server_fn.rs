@@ -9,7 +9,8 @@ use crate::session::Session;
 use crate::shared::client::ClientRef;
 use crate::shared::session::SessionRef;
 use crate::shared::window::WindowRef;
-use crate::window::{winlink_find_by_index, winlink_find_by_window, Window as _};
+use crate::winlink::{winlink_find_by_index, winlink_find_by_window};
+use crate::window::Window as _;
 use crate::window_pane::WindowPane as _;
 use crate::winlink::{winlink_index, winlink_window};
 
@@ -43,7 +44,7 @@ pub fn server_redraw_session(session: &SessionRef) {
     }
 }
 pub fn server_redraw_session_group(session: &SessionRef) {
-    let group = crate::session::session_groups::for_session(&std::rc::Rc::downgrade(session));
+    let group = crate::shared::session::session_groups::for_session(&std::rc::Rc::downgrade(session));
     if !group.is_alive() {
         server_redraw_session(session);
     } else {
@@ -67,7 +68,7 @@ pub fn server_status_session(session: &SessionRef) {
     }
 }
 pub fn server_status_session_group(session: &SessionRef) {
-    let group = crate::session::session_groups::for_session(&std::rc::Rc::downgrade(session));
+    let group = crate::shared::session::session_groups::for_session(&std::rc::Rc::downgrade(session));
     if !group.is_alive() {
         server_status_session(session);
     } else {
@@ -236,7 +237,7 @@ pub fn server_renumber_session(s_owner: &SessionRef) {
         c"renumber-windows",
     ) != 0
     {
-        sg = crate::session::session_groups::for_session(
+        sg = crate::shared::session::session_groups::for_session(
             &s.as_ref()
                 .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
         );
@@ -272,11 +273,11 @@ pub fn server_link_window(
     let mut dstwl: refbox::Weak<winlink> = refbox::Weak::new();
     let mut srcsg = refbox::Weak::new();
     let mut dstsg = refbox::Weak::new();
-    srcsg = crate::session::session_groups::for_session(
+    srcsg = crate::shared::session::session_groups::for_session(
         &src.as_ref()
             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
     );
-    dstsg = crate::session::session_groups::for_session(
+    dstsg = crate::shared::session::session_groups::for_session(
         &dst.as_ref()
             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
     );
@@ -349,7 +350,7 @@ fn server_destroy_session_group(s_owner: &SessionRef) {
     let s = Some(s_owner.clone());
     let source = s_owner.clone();
     let mut sg = refbox::Weak::new();
-    sg = crate::session::session_groups::for_session(
+    sg = crate::shared::session::session_groups::for_session(
         &s.as_ref()
             .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
     );
@@ -476,7 +477,7 @@ pub fn server_check_unattached() {
                     current_block_4 = 6116987625208566775;
                     match current_block_4 {
                         11000743977270914936 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );
@@ -487,7 +488,7 @@ pub fn server_check_unattached() {
                             }
                         }
                         6116987625208566775 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );
@@ -514,7 +515,7 @@ pub fn server_check_unattached() {
                     current_block_4 = 11000743977270914936;
                     match current_block_4 {
                         11000743977270914936 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );
@@ -525,7 +526,7 @@ pub fn server_check_unattached() {
                             }
                         }
                         6116987625208566775 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );
@@ -552,7 +553,7 @@ pub fn server_check_unattached() {
                     current_block_4 = 13109137661213826276;
                     match current_block_4 {
                         11000743977270914936 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );
@@ -563,7 +564,7 @@ pub fn server_check_unattached() {
                             }
                         }
                         6116987625208566775 => {
-                            sg = crate::session::session_groups::for_session(
+                            sg = crate::shared::session::session_groups::for_session(
                                 &s.as_ref()
                                     .map_or_else(std::rc::Weak::new, std::rc::Rc::downgrade),
                             );

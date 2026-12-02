@@ -22,7 +22,7 @@ use crate::actions::Target;
 use crate::shared::abi::{size_t, u_char, u_int, u_short};
 use crate::shared::borders::{CELL_BORDERS, CELL_LR, CELL_UD};
 use crate::shared::client::ClientRef;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::grid::{GRID_ATTR_CHARSET, grid_cell, utf8_data};
 use crate::shared::key::{
     KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE,
@@ -43,8 +43,8 @@ use crate::shared::window::{
 };
 use crate::style::style_apply_with_options;
 use crate::text::utf8::utf8_set;
-use crate::window::winlink_find_by_window;
-use crate::window::WindowPane;
+use crate::winlink::winlink_find_by_window;
+use crate::window_pane::WindowPane;
 use crate::window_clock::window_clock_table;
 use std::cell::RefCell;
 use std::ffi::CString;
@@ -153,7 +153,7 @@ fn window_panes_session(source: &window_panes_source) -> Option<SessionRef> {
 fn window_panes_get_source(
     source: &window_panes_source,
 ) -> Option<(WindowWeak, refbox::Weak<winlink>, Option<SessionRef>)> {
-    let window_owner = crate::window::windows::resolve(source.source_window)?;
+    let window_owner = crate::shared::window::windows::resolve(source.source_window)?;
     let mut link = refbox::Weak::new();
     let mut session_owner = crate::session::sessions::find_by_id(source.source_session);
     if let Some(session) = session_owner.as_ref() {

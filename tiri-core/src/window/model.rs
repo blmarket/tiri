@@ -2,7 +2,7 @@
 use crate::options::options;
 use crate::shared::abi::{u_int, uint64_t};
 use crate::shared::client::ClientWeak;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::grid::grid_cell;
 use crate::shared::pane::{window_pane, window_panes, PaneHistory};
 use crate::shared::window::WindowRef;

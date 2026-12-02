@@ -1,7 +1,7 @@
 //! Authoritative status model declarations.
 
 use super::abi::u_int;
-use super::event::Timer;
+use crate::reactor::Timer;
 use super::grid::grid_cell;
 use super::prompt::{prompt_key_result, prompt_result};
 use super::screen::screen;

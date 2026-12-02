@@ -38,7 +38,7 @@ use crate::shared::client::{
 use crate::shared::display::{SCREEN_CURSOR_DEFAULT, visible_range, visible_ranges};
 use crate::shared::grid::{GRID_ATTR_CHARSET, GRID_FLAG_PADDING, GRID_FLAG_TAB, grid_cell};
 use crate::shared::limits::UINT_MAX;
-use crate::shared::posix_terminal::{ICRNL, ONLCR, OPOST, TCSANOW, VMIN, VTIME};
+use libc::{ICRNL, ONLCR, OPOST, TCSANOW, VMIN, VTIME};
 use crate::shared::screen_write::screen_write_ctx;
 use crate::shared::terminal::termios;
 use crate::shared::tty::{
@@ -64,7 +64,8 @@ use crate::tty::term::{
     tty_term_apply_overrides, tty_term_create, tty_term_flag, tty_term_has, tty_term_number,
     tty_term_string, tty_term_string_i, tty_term_string_ii, tty_term_string_ss,
 };
-use crate::window::{Window, WindowPane};
+use crate::window::Window;
+use crate::window_pane::WindowPane;
 use std::time::Duration;
 use tiri_vt::base64;
 

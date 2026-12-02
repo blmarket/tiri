@@ -45,7 +45,7 @@ use crate::shared::key::key_code;
 use crate::shared::pane::window_pane;
 use crate::shared::pane::{PANE_EMPTY, PANE_EXITED, PANE_STATUSDRAWN};
 use crate::shared::posix_io::{_PATH_BSHELL, STDERR_FILENO};
-use crate::shared::posix_terminal::{winsize, TCSANOW, VERASE};
+use libc::{winsize, TCSANOW, VERASE};
 use crate::shared::screen::{MODE_CRLF, MODE_CURSOR};
 use crate::shared::signal::SIGHUP;
 use crate::shared::spawn::spawn_editor_state;
@@ -57,7 +57,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 
 use crate::shared::spawn::EditorHandle;
-use crate::spawn::{spawn_cause, spawn_log, _PATH_DEFPATH, IUTF8};
+use crate::spawn::{spawn_cause, spawn_log, _PATH_DEFPATH};
+use libc::IUTF8;
 fn spawn_fire_pane_created(
     sc: &spawn_context,
     wp_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,

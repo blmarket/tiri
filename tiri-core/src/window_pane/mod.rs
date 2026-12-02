@@ -83,10 +83,11 @@ use tiri_buffer::SegmentedBuf;
 use crate::actions::Target;
 use crate::options::options;
 use crate::shared::abi::{pid_t, size_t, u_char, u_int, uint64_t};
-use crate::shared::client::{client_file, client_file_cb};
+use crate::file::{client_file, client_file_cb};
 use crate::shared::client::{CLIENT_DEAD, CLIENT_EXITED, CLIENT_UNATTACHEDFLAGS};
 use crate::shared::colour::{THEME_DARK, THEME_LIGHT, THEME_UNKNOWN, client_theme};
-use crate::shared::event::{Timer, bufferevent_data_callback, bufferevent_event_callback};
+use crate::reactor::Timer;
+use crate::shared::event::{bufferevent_data_callback, bufferevent_event_callback};
 use crate::shared::event::{EV_READ, EV_WRITE};
 use crate::shared::grid::{grid_cell, utf8_data};
 use crate::shared::input::input_ctx;
@@ -107,7 +108,7 @@ use crate::shared::pane::{
 };
 use crate::shared::pane::{window_pane_modes, window_pane_prompt, PaneScreenSource};
 use crate::shared::posix_io::FNM_CASEFOLD;
-use crate::shared::posix_terminal::winsize;
+use libc::winsize;
 use crate::shared::prompt::{
     PROMPT_KEY_CLOSE, PROMPT_KEY_NOT_HANDLED, PROMPT_TYPE_INVALID, prompt_key_result, prompt_type,
 };
@@ -116,7 +117,7 @@ use crate::shared::screen::{screen, MODE_BRACKETPASTE, MODE_FOCUSON, MODE_THEME_
 use crate::shared::spawn::spawn_editor_state;
 use crate::shared::status::status_prompt_input_cb;
 use crate::shared::style::style_range;
-pub use crate::shared::window::{window_mode, window_mode_entry, winlink};
+use crate::shared::window::{window_mode, window_mode_entry, winlink};
 use crate::shared::window::{
     WINDOW_MODE_HIDE_PANE_STATUS, WINDOW_MODE_HIDE_SCROLLBARS, WINDOW_MODE_NO_STACK,
     WINDOW_MODE_ZOOM, WINDOW_PANE_NO_MODE,

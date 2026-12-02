@@ -2,7 +2,7 @@
 use crate::options::options;
 use crate::shared::abi::u_int;
 use crate::shared::environment::environ;
-use crate::shared::event::Timer;
+use crate::reactor::Timer;
 use crate::shared::session::SessionRef;
 use crate::shared::terminal::termios;
 use crate::shared::window::{winlink, winlink_stack, winlinks};

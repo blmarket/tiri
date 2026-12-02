@@ -1269,7 +1269,7 @@ fn format_cb_window_linked_sessions(ft: &mut format_tree) -> Option<CString> {
     let mut s_owner = sessions::first();
     s = s_owner.clone();
     while !s.is_none() {
-        if !crate::session::session_groups::for_session(&Rc::downgrade(
+        if !crate::shared::session::session_groups::for_session(&Rc::downgrade(
             s_owner.as_ref().expect("registered session"),
         ))
         .is_alive()
@@ -1492,7 +1492,8 @@ impl FormatTableEntry {
     pub fn get(&self, ft: &mut format_tree) -> Option<FormatValue> {
         use crate::server_client::Client;
         use crate::session::Session;
-        use crate::window::{Window, WindowPane};
+        use crate::window::Window;
+        use crate::window_pane::WindowPane;
         if model_key(self.key, b"session_") {
             if let Some(owner) = ft.s.upgrade() {
                 return owner.format_value(self.key, ft);

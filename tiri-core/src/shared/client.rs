@@ -77,15 +77,13 @@ pub const CLIENT_ALLREDRAWFLAGS: ::core::ffi::c_int = CLIENT_REDRAWWINDOW
     | CLIENT_REDRAWMENU;
 pub const CLIENT_NODETACHFLAGS: ::core::ffi::c_int = CLIENT_DEAD | CLIENT_EXIT;
 
-pub use crate::server_client::client;
+use crate::server_client::client;
 
 /// Retained Client identity. Consumers use Client operations and bounded
 /// component borrows; the cell representation is selected here.
 pub type ClientRef = Rc<RefCell<client>>;
 /// Nonowning Client identity retained by callbacks and back references.
 pub type ClientWeak = std::rc::Weak<RefCell<client>>;
-
-pub use crate::file::{client_file, client_file_cb, client_files};
 
 pub fn client_handle(owner: &Option<ClientRef>) -> Option<&ClientRef> {
     owner.as_ref()

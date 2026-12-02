@@ -1,5 +1,5 @@
 use crate::shared::abi::pid_t;
-use crate::shared::posix_terminal::winsize;
+use libc::winsize;
 use std::os::fd::{AsFd, OwnedFd};
 /// Fork with a new pseudo-terminal using the default attributes. `name`
 /// receives the NUL-terminated slave path. The parent gets the child's pid and

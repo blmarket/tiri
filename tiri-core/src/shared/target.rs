@@ -3,7 +3,7 @@ use super::window::{WindowRef, WindowWeak};
 use super::{pane::window_pane, window::winlink};
 use crate::session::sessions;
 use crate::session::Session as _;
-use crate::window::winlink_find_by_index;
+use crate::winlink::winlink_find_by_index;
 use crate::window::Window as _;
 
 /// Saved, nonowning target identities. An empty observer means unspecified;
@@ -118,7 +118,7 @@ use crate::shared::mouse::mouse_event;
 use crate::shared::rc::same;
 use crate::shared::tree::RB_NEGINF;
 use crate::actions::mouse_pane;
-use crate::window::{winlink_next, winlinks_minmax};
+use crate::winlink::{winlink_next, winlinks_minmax};
 use crate::window_pane::WindowPane as _;
 use crate::winlink::winlink_window;
 use std::ffi::CStr;

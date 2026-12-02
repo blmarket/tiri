@@ -83,7 +83,7 @@ pub(super) fn collect_for_callback(file: &mut client_file) {
 
 #[cfg(test)]
 mod tests {
-    use crate::file::EIO;
+    use libc::EIO;
     use crate::file::Rc;
     use super::{Context, LocalWaker, Pin, Poll, Stream, Waker, client_file, finish, io, take_wake};
     use std::cell::Cell;

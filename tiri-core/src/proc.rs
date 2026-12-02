@@ -14,9 +14,9 @@ use crate::shared::abi::{gid_t, uid_t, uint32_t};
 use crate::shared::process::PeerMessage;
 use crate::shared::process::{tmuxpeer, tmuxproc};
 use crate::shared::signal::ProcessSignal;
-pub use crate::shared::signal::{
-    SA_RESTART, SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, SIGUSR1,
-    SIGUSR2, SIGWINCH, SIG_DFL, SIG_IGN,
+use crate::shared::signal::{
+    SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, SIGUSR1, SIGUSR2,
+    SIGWINCH,
 };
 use crate::tmux::{getversion, socket_path_cstr};
 use refbox::RefBox;
@@ -24,7 +24,7 @@ use std::ffi::{CStr, CString};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use tiri_sys::{set_signal_disposition, SignalDisposition};
 
-pub use ::libc::{SIGPIPE, SIGQUIT};
+use ::libc::{SIGPIPE, SIGQUIT};
 
 pub const NCURSES_VERSION_PATCH: ::core::ffi::c_int = 20251230 as ::core::ffi::c_int;
 pub const NCURSES_VERSION: &std::ffi::CStr = c"6.6";

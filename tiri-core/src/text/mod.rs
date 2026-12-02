@@ -5,7 +5,7 @@ pub mod numbers;
 pub mod search;
 pub mod utf8;
 mod utf8_cache;
-pub mod utf8_combined;
+pub(crate) mod utf8_combined;
 pub mod utf8_decode;
 mod utf8_width;
 

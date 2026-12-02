@@ -15,7 +15,7 @@ use crate::shared::display::{
 use crate::shared::grid::{GRID_ATTR_CHARSET, GRID_ATTR_NOATTR, GRID_HISTORY, grid_cell};
 use crate::shared::key::MODEKEY_EMACS;
 use crate::shared::limits::UINT_MAX;
-pub use crate::shared::screen::{
+use crate::shared::screen::{
     screen, screen_sel, ALL_MODES, EXTENDED_KEY_MODES, MODE_BRACKETPASTE, MODE_CRLF, MODE_CURSOR,
     MODE_CURSOR_BLINKING, MODE_CURSOR_BLINKING_SET, MODE_CURSOR_VERY_VISIBLE, MODE_FOCUSON,
     MODE_INSERT, MODE_KCURSOR, MODE_KEYS_EXTENDED, MODE_KEYS_EXTENDED_2, MODE_KKEYPAD,

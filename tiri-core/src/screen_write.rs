@@ -53,7 +53,7 @@ use crate::text::utf8_combined::{
 };
 use crate::tty::{tty_acs_double_borders, tty_acs_heavy_borders, tty_acs_rounded_borders};
 use crate::tty::{tty_write, TtyCmd};
-use crate::window::WindowPane;
+use crate::window_pane::WindowPane;
 use crate::window_visible::window_position_is_visible;
 use std::ffi::CStr;
 
@@ -105,7 +105,7 @@ fn screen_write_redraw_cb(
     let observer = observer.clone();
     Some(Box::new(move |_| {
         if let Some(owner) = observer.upgrade() {
-            use crate::window::WindowPane;
+            use crate::window_pane::WindowPane;
             owner.request_redraw(false);
         }
     }))

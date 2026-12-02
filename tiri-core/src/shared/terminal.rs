@@ -26,13 +26,13 @@ pub(crate) fn set_attributes(
     tiri_sys::set_terminal_attributes(fd, action, attributes)
 }
 
-pub(crate) fn read_size(fd: BorrowedFd<'_>) -> std::io::Result<super::posix_terminal::winsize> {
+pub(crate) fn read_size(fd: BorrowedFd<'_>) -> std::io::Result<libc::winsize> {
     tiri_sys::terminal_size(fd)
 }
 
 pub(crate) fn set_size(
     fd: BorrowedFd<'_>,
-    size: &super::posix_terminal::winsize,
+    size: &libc::winsize,
 ) -> std::io::Result<()> {
     tiri_sys::set_terminal_size(fd, size)
 }

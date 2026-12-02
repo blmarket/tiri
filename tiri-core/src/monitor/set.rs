@@ -18,7 +18,7 @@ use crate::shared::tree::RB_NEGINF;
 use crate::shared::window::winlink;
 use crate::text::numbers::{scan_i32, Scan};
 use crate::window::Window as _;
-use crate::window::{winlink_next, winlinks_minmax};
+use crate::winlink::{winlink_next, winlinks_minmax};
 use crate::window_pane::WindowPane as _;
 use crate::winlink::winlink_window;
 use std::cell::RefCell;
@@ -321,7 +321,7 @@ fn monitor_check_window(monitor: &refbox::Weak<monitor_set>, name: &CStr) {
     let Some((client, session)) = monitor_context(monitor) else {
         return;
     };
-    let Some(window) = crate::window::windows::resolve(target) else {
+    let Some(window) = crate::shared::window::windows::resolve(target) else {
         return;
     };
     let mut link = window.next_winlink(None);

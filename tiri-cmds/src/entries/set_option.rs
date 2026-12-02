@@ -26,7 +26,8 @@ use tiri_core::shared::abi::{u_char, u_int};
 use tiri_core::shared::client::ClientWeak;
 use tiri_core::shared::target::Target as cmd_find_state;
 use tiri_core::shared::window::WindowRef;
-use tiri_core::window::{Window, WindowPane};
+use tiri_core::window::Window;
+use tiri_core::window_pane::WindowPane;
 
 pub static cmd_set_option_entry: cmd_entry = {
     cmd_entry {

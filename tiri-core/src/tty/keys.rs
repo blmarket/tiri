@@ -3,7 +3,7 @@ use crate::bracketed_paste::{
     match_bracketed_paste_boundary, BracketedPasteBoundary, BracketedPasteBoundaryMatch,
 };
 use crate::events::events_fire_client;
-use crate::input::{input_request_reply, InputRequestReply};
+use crate::window_pane::{input_request_reply, InputRequestReply};
 use crate::key_string::key_string_format;
 use crate::log::{log_bytes, log_cstr, log_cstr_n, log_debug, log_get_level, log_hex};
 use crate::options::options_get_number;
@@ -43,7 +43,7 @@ use crate::shared::mouse::{
     mouse_event, MOUSE_MASK_BUTTONS, MOUSE_PARAM_BTN_OFF, MOUSE_PARAM_POS_OFF, MOUSE_WHEEL_DOWN,
     MOUSE_WHEEL_UP,
 };
-use crate::shared::posix_terminal::VERASE;
+use libc::VERASE;
 use crate::shared::tty::{
     TTYC_KCBT, TTYC_KCUB1, TTYC_KCUD1, TTYC_KCUF1, TTYC_KCUU1, TTYC_KDC2, TTYC_KDC3, TTYC_KDC4,
     TTYC_KDC5, TTYC_KDC6, TTYC_KDC7, TTYC_KDCH1, TTYC_KDN2, TTYC_KDN3, TTYC_KDN4, TTYC_KDN5,
@@ -95,7 +95,7 @@ pub(super) struct tty_default_key_xterm {
     pub template: &'static ::std::ffi::CStr,
     pub key: key_code,
 }
-pub use ::libc::_POSIX_VDISABLE;
+use ::libc::_POSIX_VDISABLE;
 
 static tty_default_raw_keys: [tty_default_key_raw; 102] = [
     tty_default_key_raw {
