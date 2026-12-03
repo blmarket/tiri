@@ -17,7 +17,7 @@ Pane status comes directly from OSC 7501 reports. `#{pane_agent}` exposes the
 reported application, `#{pane_agent_state}` exposes `idle`, `working`, `done`,
 `blocked`, or `error` (`none` without a report), and `#{pane_state_emoji}` renders
 the reported state, with shell (💲), running command (🔧), terminal input
-(⌛), remote session (📡), alternate screen (🪟), and dead pane (🛑)
+(⌛), remote session (📡), alternate screen (💻), and dead pane (🛑)
 fallbacks when no report is present. Applications that do not report status have no inferred
 agent state. There is no periodic agent process scan, screen classification,
 or session/model discovery. The former `pane_agent_pid`,
