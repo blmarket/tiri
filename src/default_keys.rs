@@ -1,6 +1,6 @@
 use std::ffi::CStr;
 
-pub static DEFAULT_BINDINGS: [&CStr; 295] = [
+pub static DEFAULT_BINDINGS: [&CStr; 296] = [
     c"bind -N 'Send the prefix key' C-b { send-prefix }",
     c"bind -N 'Rotate through the panes' C-o { rotate-window }",
     c"bind -N 'Suspend the current client' C-z { suspend-client }",
@@ -74,6 +74,7 @@ pub static DEFAULT_BINDINGS: [&CStr; 295] = [
     c"bind -N 'Move the visible part of the window right' -r S-Right { refresh-client -R 10 }",
     c"bind -N 'Reset so the visible part of the window follows the cursor' -r DC { refresh-client -c }",
     c"bind -N 'Enter the strip key table' -n C-a { switch-client -Tstrip }",
+    c"bind -N 'Break pane to a new window' -Tstrip ! { break-pane }",
     c"bind -N 'Insert a pane after the active pane in its directory' -Tstrip c { new-pane -c '#{pane_current_path}' }",
     c"bind -N 'Create a new window' -Tstrip C { new-window }",
     c"bind -N 'Select the pane to the left of the active pane' -Tstrip h { select-pane -L }",

@@ -2,7 +2,7 @@
 //! a pane in the active pane's directory, h, j, k and l select, f toggles the
 //! width, H and L reorder, Space switches the layout, x kills after a
 //! confirmation and a second C-a reaches the application. C creates a window
-//! as c does after C-b, and the arrows, 0 to 9, d, PgUp and PgDn work as after
+//! as c does after C-b, and !, the arrows, 0 to 9, d, PgUp and PgDn work as after
 //! C-b.
 
 #![cfg(unix)]
@@ -138,6 +138,11 @@ fn ctrl_a_keys_mirror_the_prefix_table() {
     wait_until("Left", || server.display("#{pane_id}") == panes[0]);
     client.send(b"\x01\x1b[C");
     wait_until("Right", || server.display("#{pane_id}") == panes[1]);
+
+    client.send(b"\x01!");
+    wait_until("!", || server.display("#{session_windows}") == "3");
+    assert_eq!(server.display("#{pane_id}"), panes[1]);
+    assert_eq!(server.display("#{window_panes}"), "1");
 
     client.send(b"seq 100\n");
     wait_until("the output", || {
