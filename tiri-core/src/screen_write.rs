@@ -1718,7 +1718,8 @@ pub fn screen_write_linefeed(
     let (screen_rupper, screen_rlower) =
         (ctx.with_screen(|s| s.rupper), ctx.with_screen(|s| s.rlower));
     ctx.with_screen_mut(|s| {
-        grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg)
+        grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg);
+        s.scroll_images_up(screen_rupper, screen_rlower, 1);
     });
     screen_write_collect_scroll(ctx, bg);
     ctx.scrolled = ctx.scrolled.wrapping_add(1);
@@ -1740,7 +1741,8 @@ pub fn screen_write_scrollup(ctx: &mut screen_write_ctx, mut lines: u_int, mut b
         let (screen_rupper, screen_rlower) =
             (ctx.with_screen(|s| s.rupper), ctx.with_screen(|s| s.rlower));
         ctx.with_screen_mut(|s| {
-            grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg)
+            grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg);
+            s.scroll_images_up(screen_rupper, screen_rlower, 1);
         });
         screen_write_collect_scroll(ctx, bg);
         i = i.wrapping_add(1);
@@ -2048,6 +2050,17 @@ pub fn screen_write_clearscreen(ctx: &mut screen_write_ctx, mut bg: u_int) {
         1 as ::core::ffi::c_int,
     );
     ttyctx.bg = bg;
+    let kitty_ids = ctx.with_screen(screen::kitty_outer_ids);
+    for outer_id in kitty_ids {
+        let seq = format!("\x1B_Ga=d,d=I,i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
+    ctx.with_screen_mut(screen::clear_images);
     if ctx.with_screen(|s| s.grid().flags) & GRID_HISTORY != 0
         && write_pane.is_some()
         && options_get_number(
@@ -3269,6 +3282,22 @@ pub fn screen_write_rawstring(
     ttyctx.data = tty_command_data::Bytes(data);
     tty_write(TtyCmd::RawString, &mut ttyctx);
 }
+pub fn screen_write_image(
+    ctx: &mut screen_write_ctx,
+    protocol: crate::tty::ImageProtocol,
+    pos: Option<(u_int, u_int)>,
+    data: &[u8],
+) {
+    let mut ttyctx = tty_ctx::default();
+    screen_write_initctx(
+        ctx,
+        &mut ttyctx,
+        0 as ::core::ffi::c_int,
+        0 as ::core::ffi::c_int,
+    );
+    ttyctx.data = tty_command_data::Bytes(data);
+    tty_write(TtyCmd::Image(protocol, pos), &mut ttyctx);
+}
 pub fn screen_write_alternateon(
     ctx: &mut screen_write_ctx,
     gc: &grid_cell,
@@ -3288,6 +3317,21 @@ pub fn screen_write_alternateon(
     if ctx.with_screen_mut(|s| screen_alternate_on(s, gc, cursor)) == 0 {
         return;
     }
+    let kitty_ids = ctx.with_screen(screen::kitty_outer_ids);
+    for outer_id in kitty_ids {
+        let seq = format!("\x1B_Ga=d,d=I,i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
+    ctx.with_screen_mut(|s| {
+        s.saved_sixel_images = std::mem::take(&mut s.sixel_images);
+        s.saved_kitty_images = std::mem::take(&mut s.kitty_images);
+        s.kitty_pending = None;
+    });
     if let Some(pane) = write_pane_owner.as_ref() {
         pane.alternate_screen_changed(true);
     }
@@ -3319,6 +3363,36 @@ pub fn screen_write_alternateoff(
     screen_write_collect_flush(ctx, 0 as ::core::ffi::c_int, "screen_write_alternateoff");
     if ctx.with_screen_mut(|s| screen_alternate_off(s, Some(gc), cursor)) == 0 {
         return;
+    }
+    let alt_kitty_ids = ctx.with_screen(screen::kitty_outer_ids);
+    for outer_id in alt_kitty_ids {
+        let seq = format!("\x1B_Ga=d,d=I,i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
+    let restored_kitty = ctx.with_screen_mut(|s| {
+        s.sixel_images = std::mem::take(&mut s.saved_sixel_images);
+        s.kitty_images = std::mem::take(&mut s.saved_kitty_images);
+        s.kitty_pending = None;
+        s.kitty_images.clone()
+    });
+    for img in &restored_kitty {
+        for chunk in img.format_transmit_chunks() {
+            screen_write_image(ctx, crate::tty::ImageProtocol::Kitty, None, &chunk);
+        }
+        for p in &img.placements {
+            let seq = p.format_seq(img.outer_id);
+            screen_write_image(
+                ctx,
+                crate::tty::ImageProtocol::Kitty,
+                Some((p.x, p.y)),
+                &seq,
+            );
+        }
     }
     if let Some(pane) = write_pane_owner.as_ref() {
         pane.alternate_screen_changed(false);

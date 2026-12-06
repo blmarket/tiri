@@ -327,6 +327,8 @@ pub trait WindowPane {
         width: u32,
     );
     fn draw_prompt(&self, context: &mut crate::screen_redraw::redraw_draw_ctx<'_>);
+    fn draw_images(&self, context: &crate::screen_redraw::redraw_draw_ctx<'_>);
+    fn visible_kitty_ids(&self) -> Vec<u32>;
 
     /// Normal selection records activity; fallback selection only marks change.
     fn on_selected(&self, record_activity: bool);
@@ -744,6 +746,21 @@ impl WindowPane for Rc<RefCell<window_pane>> {
     }
     fn draw_prompt(&self, context: &mut crate::screen_redraw::redraw_draw_ctx<'_>) {
         super::render::draw_prompt(self, context);
+    }
+    fn draw_images(&self, context: &crate::screen_redraw::redraw_draw_ctx<'_>) {
+        super::render::draw_images(self, context);
+    }
+    fn visible_kitty_ids(&self) -> Vec<u32> {
+        let pane = self.borrow();
+        if !pane.modes.is_empty() {
+            return Vec::new();
+        }
+        pane.base
+            .kitty_images
+            .iter()
+            .filter(|img| !img.placements.is_empty())
+            .map(|img| img.outer_id)
+            .collect()
     }
 
     fn find_by_id(id: u32) -> Option<Self> {

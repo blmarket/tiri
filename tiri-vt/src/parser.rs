@@ -129,7 +129,10 @@ pub trait VtHost {
     fn query_xda(&mut self);
     fn query_decrqss_cursor_style(&mut self);
     fn winop(&mut self, op: WinOp);
+    fn query_graphics(&mut self, _item: i32, _action: i32) {}
     fn dcs_tmux_passthrough(&mut self, payload: &[u8]);
+    fn dcs_sixel(&mut self, _params: &[u8], _data: &[u8]) {}
+    fn apc_kitty(&mut self, _body: &[u8]) {}
     fn set_title(&mut self, title: &CStr);
     fn set_path(&mut self, path: &CStr);
     fn set_hyperlink(&mut self, uri: &CStr, id: Option<&CStr>);
@@ -910,7 +913,11 @@ fn input_csi_dispatch(parser: &mut Parser, host: &mut dyn VtHost) -> i32 {
         INPUT_CSI_SGR => dispatch_sgr(parser, host),
         INPUT_CSI_SM => dispatch_modes(parser, host, false, true),
         INPUT_CSI_SM_PRIVATE => dispatch_modes(parser, host, true, true),
-        INPUT_CSI_SM_GRAPHICS => {}
+        INPUT_CSI_SM_GRAPHICS => {
+            let item = input_get(parser, 0, 0, 0);
+            let action = input_get(parser, 1, 0, 0);
+            host.query_graphics(item, action);
+        }
         INPUT_CSI_SU => {
             let n = input_get(parser, 0, 1, 1);
             if n != -1 {
@@ -1209,6 +1216,13 @@ fn input_dcs_dispatch(parser: &mut Parser, host: &mut dyn VtHost) -> i32 {
         } else {
             host.query_decrqss_cursor_style();
         }
+        return 0;
+    }
+    if parser.interm_len == 0 && len >= 1 && parser.input_buf[0] == b'q' {
+        host.dcs_sixel(
+            &parser.param_buf[..parser.param_len],
+            &parser.input_buf[1..len],
+        );
         return 0;
     }
     if parser.input_buf[..len].starts_with(PREFIX) {
@@ -1522,6 +1536,10 @@ fn input_enter_apc(parser: &mut Parser, host: &mut dyn VtHost) {
 
 fn input_exit_apc(parser: &mut Parser, host: &mut dyn VtHost) {
     if parser.flags & INPUT_DISCARD != 0 {
+        return;
+    }
+    if parser.input_len >= 1 && parser.input_buf[0] == b'G' {
+        host.apc_kitty(&parser.input_buf[1..parser.input_len]);
         return;
     }
     let title = CStr::from_bytes_until_nul(&parser.input_buf)

@@ -6,8 +6,104 @@ use super::{
     grid::{grid, grid_cell},
     screen_write::screen_write_cline,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::CString;
+
+#[derive(Clone, Debug)]
+pub struct SixelImage {
+    pub x: u_int,
+    pub y: u_int,
+    pub rows: u_int,
+    pub seq: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct KittyPlacement {
+    pub placement_id: u32,
+    pub x: u_int,
+    pub y: u_int,
+    pub cols: u_int,
+    pub rows: u_int,
+    pub params: BTreeMap<String, String>,
+}
+
+impl KittyPlacement {
+    pub fn format_seq(&self, outer_id: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64);
+        out.extend_from_slice(format!("\x1B_Ga=p,i={outer_id},q=2").as_bytes());
+        for (k, v) in &self.params {
+            if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+                continue;
+            }
+            out.push(b',');
+            out.extend_from_slice(k.as_bytes());
+            out.push(b'=');
+            out.extend_from_slice(v.as_bytes());
+        }
+        out.extend_from_slice(b"\x1B\\");
+        out
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct KittyImage {
+    pub pane_id: u32,
+    pub outer_id: u32,
+    pub transmit_params: BTreeMap<String, String>,
+    pub payload: Vec<u8>,
+    pub placements: Vec<KittyPlacement>,
+}
+
+impl KittyImage {
+    pub fn format_transmit_chunks(&self) -> Vec<Vec<u8>> {
+        const MAX_CHUNK: usize = 4096;
+        let mut header = Vec::with_capacity(64);
+        header.extend_from_slice(format!("\x1B_Ga=t,i={},q=2", self.outer_id).as_bytes());
+        for (k, v) in &self.transmit_params {
+            if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+                continue;
+            }
+            header.push(b',');
+            header.extend_from_slice(k.as_bytes());
+            header.push(b'=');
+            header.extend_from_slice(v.as_bytes());
+        }
+        if self.payload.len() <= MAX_CHUNK {
+            if !self.payload.is_empty() {
+                header.push(b';');
+                header.extend_from_slice(&self.payload);
+            }
+            header.extend_from_slice(b"\x1B\\");
+            return vec![header];
+        }
+        let chunks: Vec<&[u8]> = self.payload.chunks(MAX_CHUNK).collect();
+        let last_idx = chunks.len() - 1;
+        let mut out = Vec::with_capacity(chunks.len());
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            let mut seq = Vec::with_capacity(header.len() + chunk.len() + 16);
+            if idx == 0 {
+                seq.extend_from_slice(&header);
+                seq.extend_from_slice(b",m=1;");
+            } else if idx == last_idx {
+                seq.extend_from_slice(b"\x1B_Gq=2,m=0;");
+            } else {
+                seq.extend_from_slice(b"\x1B_Gq=2,m=1;");
+            }
+            seq.extend_from_slice(chunk);
+            seq.extend_from_slice(b"\x1B\\");
+            out.push(seq);
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct KittyPending {
+    pub params: BTreeMap<String, String>,
+    pub payload: Vec<u8>,
+    pub x: u_int,
+    pub y: u_int,
+}
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct screen_sel {
@@ -49,6 +145,11 @@ pub struct screen {
     pub hyperlinks: Option<crate::hyperlinks::HyperlinksRef>,
     pub progress_bar: progress_bar,
     pub program_status: Option<tiri_vt::ProgramStatus>,
+    pub sixel_images: Vec<SixelImage>,
+    pub kitty_images: Vec<KittyImage>,
+    pub saved_sixel_images: Vec<SixelImage>,
+    pub saved_kitty_images: Vec<KittyImage>,
+    pub kitty_pending: Option<KittyPending>,
 }
 
 /// Owned display state used after releasing the screen's owner or component borrow.
@@ -106,6 +207,46 @@ impl screen {
     /// the drop-bearing owners are initialized with their Rust invariants.
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    pub fn clear_images(&mut self) {
+        self.sixel_images.clear();
+        self.kitty_images.clear();
+        self.kitty_pending = None;
+    }
+
+    pub fn kitty_outer_ids(&self) -> Vec<u32> {
+        self.kitty_images.iter().map(|img| img.outer_id).collect()
+    }
+
+    pub fn scroll_images_up(&mut self, rupper: u_int, rlower: u_int, lines: u_int) {
+        if lines == 0 {
+            return;
+        }
+        self.sixel_images.retain_mut(|img| {
+            if img.y < rupper || img.y > rlower {
+                return true;
+            }
+            if img.y >= rupper.saturating_add(lines) {
+                img.y -= lines;
+                true
+            } else {
+                false
+            }
+        });
+        for img in &mut self.kitty_images {
+            img.placements.retain_mut(|p| {
+                if p.y < rupper || p.y > rlower {
+                    return true;
+                }
+                if p.y >= rupper.saturating_add(lines) {
+                    p.y -= lines;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
     }
 }
 

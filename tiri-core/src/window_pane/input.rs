@@ -34,7 +34,8 @@ use crate::screen_write::{
     screen_write_collect_end, screen_write_cursordown, screen_write_cursorleft,
     screen_write_cursormove, screen_write_cursorright, screen_write_cursorup,
     screen_write_deletecharacter, screen_write_deleteline, screen_write_end_sync,
-    screen_write_fullredraw, screen_write_insertcharacter, screen_write_insertline,
+    screen_write_fullredraw, screen_write_image, screen_write_insertcharacter,
+    screen_write_insertline,
     screen_write_linefeed, screen_write_mode_clear, screen_write_mode_set, screen_write_rawstring,
     screen_write_reset, screen_write_reverseindex, screen_write_scrolldown,
     screen_write_scrollregion, screen_write_scrollup, screen_write_setselection,
@@ -280,6 +281,141 @@ fn input_parse(ictx: &mut input_ctx, sctx: &mut screen_write_ctx, buf: &[u8]) {
 
 /// Parse the pane's new output into `write`, which the caller stops once
 /// it has parsed all the output it will this turn.
+static NEXT_KITTY_IMAGE_ID: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(100);
+
+fn pane_client_has_kitty(wp: &std::rc::Weak<std::cell::RefCell<window_pane>>) -> bool {
+    let Some(window) = wp
+        .upgrade()
+        .and_then(|pane| pane.window_observer().upgrade())
+    else {
+        return false;
+    };
+    let mut cursor = ClientRegistry::first();
+    while let Some(client) = cursor {
+        if let Some(session) = client.attached_session().upgrade() {
+            if crate::tty::tty_has_kitty(&client)
+                && session
+                    .with_winlinks(|links| crate::winlink::winlink_find_by_window(links, &window))
+                    .is_alive()
+            {
+                return true;
+            }
+        }
+        cursor = ClientRegistry::next(&client);
+    }
+    false
+}
+
+fn pane_cell_size(wp: &std::rc::Weak<std::cell::RefCell<window_pane>>) -> (u32, u32) {
+    let (xpixel, ypixel) = wp
+        .upgrade()
+        .and_then(|pane| pane.window_observer().upgrade())
+        .map(|w| w.cell_size())
+        .unwrap_or((8, 16));
+    (
+        if xpixel == 0 { 8 } else { xpixel },
+        if ypixel == 0 { 16 } else { ypixel },
+    )
+}
+
+fn sixel_pixel_height(data: &[u8]) -> u32 {
+    // Check for raster attribute `"Pan;Pad;Ph;Pv` first.
+    if let Some(pos) = data.iter().position(|&b| b == b'"') {
+        let rest = &data[pos + 1..];
+        let end = rest
+            .iter()
+            .position(|&b| !(b.is_ascii_digit() || b == b';'))
+            .unwrap_or(rest.len());
+        if let Ok(s) = std::str::from_utf8(&rest[..end]) {
+            let mut parts = s.split(';');
+            let _pan = parts.next();
+            let _pad = parts.next();
+            let _ph = parts.next();
+            if let Some(pv) = parts.next().and_then(|v| v.parse::<u32>().ok()) {
+                if pv > 0 {
+                    return pv;
+                }
+            }
+        }
+    }
+    // Otherwise count sixel bands (each `-` starts a new 6-pixel band).
+    let bands = 1 + data.iter().filter(|&&b| b == b'-').count() as u32;
+    bands * 6
+}
+
+fn is_kitty_placement_key(key: &str) -> bool {
+    matches!(
+        key,
+        "c" | "r" | "x" | "y" | "w" | "h" | "X" | "Y" | "z" | "p" | "C" | "U"
+    )
+}
+
+fn split_kitty_params(
+    params: &std::collections::BTreeMap<String, String>,
+) -> (
+    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, String>,
+) {
+    let mut transmit = std::collections::BTreeMap::new();
+    let mut placement = std::collections::BTreeMap::new();
+    for (k, v) in params {
+        if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+            continue;
+        }
+        if is_kitty_placement_key(k) {
+            placement.insert(k.clone(), v.clone());
+        } else {
+            transmit.insert(k.clone(), v.clone());
+        }
+    }
+    (transmit, placement)
+}
+
+fn kitty_placement_cells(
+    transmit_params: &std::collections::BTreeMap<String, String>,
+    placement_params: &std::collections::BTreeMap<String, String>,
+    cw: u32,
+    ch: u32,
+) -> (u_int, u_int) {
+    let cols = placement_params
+        .get("c")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or_else(|| {
+            transmit_params
+                .get("s")
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|&v| v > 0)
+                .map(|px| px.div_ceil(cw).max(1))
+                .unwrap_or(1)
+        });
+    let rows = placement_params
+        .get("r")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or_else(|| {
+            transmit_params
+                .get("v")
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|&v| v > 0)
+                .map(|px| px.div_ceil(ch).max(1))
+                .unwrap_or(1)
+        });
+    (cols, rows)
+}
+
+fn emit_kitty_delete(sctx: &mut screen_write_ctx, outer_id: u32, free_data: bool) {
+    let mode = if free_data { 'I' } else { 'i' };
+    let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+    screen_write_image(
+        sctx,
+        crate::tty::ImageProtocol::Kitty,
+        None,
+        seq.as_bytes(),
+    );
+}
+
 pub(super) fn input_parse_pane(
     wp_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,
     write: &mut Option<screen_write_ctx<'static>>,
@@ -891,6 +1027,11 @@ impl VtHost for ScreenVtHost<'_, '_> {
             .palette
             .with_mut(|palette| colour_palette_clear(Some(palette)));
         input_reset_cell(self.ictx);
+        let old_kitty_ids = self.sctx.with_screen(screen::kitty_outer_ids);
+        for outer_id in old_kitty_ids {
+            emit_kitty_delete(self.sctx, outer_id, true);
+        }
+        self.sctx.with_screen_mut(screen::clear_images);
         screen_write_reset(self.sctx);
         screen_write_fullredraw(self.sctx);
     }
@@ -1421,6 +1562,343 @@ impl VtHost for ScreenVtHost<'_, '_> {
                     server_status_window(window);
                 }
             }
+        }
+    }
+
+    fn query_graphics(&mut self, item: i32, action: i32) {
+        if item == 1 && matches!(action, 1 | 2 | 4) {
+            input_reply(self.ictx, 1, |out| out.write_all(b"\x1B[?1;0;1024S"));
+        } else if item == 2 && matches!(action, 1 | 2 | 4) {
+            let (sx, sy) = self.sctx.with_screen(|s| (s.grid().sx, s.grid().sy));
+            let (xpixel, ypixel) = self
+                .ictx
+                .wp
+                .upgrade()
+                .and_then(|pane| pane.window_observer().upgrade())
+                .map(|w| w.cell_size())
+                .unwrap_or((8, 16));
+            let cw = if xpixel == 0 { 8 } else { xpixel };
+            let ch = if ypixel == 0 { 16 } else { ypixel };
+            input_reply(self.ictx, 1, |out| {
+                write!(out, "\x1B[?2;0;{};{}S", sx * cw, sy * ch)
+            });
+        }
+    }
+
+    fn dcs_sixel(&mut self, params: &[u8], data: &[u8]) {
+        let (cx, cy) = self.sctx.with_screen(|s| (s.cx, s.cy));
+        let (_cw, ch) = pane_cell_size(&self.ictx.wp);
+        let rows = sixel_pixel_height(data).div_ceil(ch).max(1);
+        let mut seq = Vec::with_capacity(params.len() + data.len() + 5);
+        seq.extend_from_slice(b"\x1BP");
+        seq.extend_from_slice(params);
+        seq.push(b'q');
+        seq.extend_from_slice(data);
+        seq.extend_from_slice(b"\x1B\\");
+        self.sctx.with_screen_mut(|s| {
+            s.sixel_images.push(crate::shared::screen::SixelImage {
+                x: cx,
+                y: cy,
+                rows,
+                seq: seq.clone(),
+            });
+        });
+        screen_write_image(
+            self.sctx,
+            crate::tty::ImageProtocol::Sixel,
+            Some((cx, cy)),
+            &seq,
+        );
+        // Advance cursor below the Sixel image (scrolling if needed).
+        let bg = self.ictx.cell.cell.bg as u_int;
+        for _ in 0..rows {
+            screen_write_linefeed(self.sctx, 0, bg);
+        }
+        screen_write_carriagereturn(self.sctx);
+    }
+
+    fn apc_kitty(&mut self, body: &[u8]) {
+        let (kv_bytes, payload_bytes) = match body.iter().position(|&b| b == b';') {
+            Some(pos) => (&body[..pos], &body[pos + 1..]),
+            None => (body, &[][..]),
+        };
+        let mut params = std::collections::BTreeMap::new();
+        for pair in std::str::from_utf8(kv_bytes)
+            .unwrap_or("")
+            .split(',')
+            .filter(|s| !s.is_empty())
+        {
+            if let Some((k, v)) = pair.split_once('=') {
+                params.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        if params.get("a").map(String::as_str) == Some("q") {
+            if pane_client_has_kitty(&self.ictx.wp) {
+                let id = params.get("i").and_then(|v| v.parse::<u32>().ok());
+                input_reply(self.ictx, 1, |out| match id {
+                    Some(i) if i != 0 => write!(out, "\x1B_Gi={i};OK\x1B\\"),
+                    _ => out.write_all(b"\x1B_G;OK\x1B\\"),
+                });
+            }
+            return;
+        }
+        // A new explicit action (e.g. a=d, a=p, a=T, a=t) while a chunked
+        // transfer is pending aborts the incomplete pending transfer rather
+        // than being swallowed as its final chunk.
+        let is_new_command = params.contains_key("a");
+        let more = params.get("m").map(String::as_str) == Some("1");
+        let (params, payload, x, y) = if more {
+            self.sctx.with_screen_mut(|s| {
+                if !is_new_command {
+                    if let Some(pending) = s.kitty_pending.as_mut() {
+                        pending.payload.extend_from_slice(payload_bytes);
+                        return;
+                    }
+                }
+                s.kitty_pending = Some(crate::shared::screen::KittyPending {
+                    params,
+                    payload: payload_bytes.to_vec(),
+                    x: s.cx,
+                    y: s.cy,
+                });
+            });
+            return;
+        } else if !is_new_command {
+            if let Some(mut pending) = self.sctx.with_screen_mut(|s| s.kitty_pending.take()) {
+                pending.payload.extend_from_slice(payload_bytes);
+                (pending.params, pending.payload, pending.x, pending.y)
+            } else {
+                let (cx, cy) = self.sctx.with_screen(|s| (s.cx, s.cy));
+                (params, payload_bytes.to_vec(), cx, cy)
+            }
+        } else {
+            let (cx, cy) = self.sctx.with_screen_mut(|s| {
+                s.kitty_pending = None;
+                (s.cx, s.cy)
+            });
+            (params, payload_bytes.to_vec(), cx, cy)
+        };
+
+        let action = params.get("a").map(String::as_str).unwrap_or("t");
+        let quiet = params.get("q").map(String::as_str);
+        let wants_ok = !matches!(quiet, Some("1" | "2"));
+        let pane_id = params
+            .get("i")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        let placement_id = params
+            .get("p")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        let (cw, ch) = pane_cell_size(&self.ictx.wp);
+
+        match action {
+            "t" | "T" => {
+                let placed = action == "T";
+                let outer_id =
+                    NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let (transmit_params, placement_params) = split_kitty_params(&params);
+                let placement = if placed {
+                    let (cols, rows) =
+                        kitty_placement_cells(&transmit_params, &placement_params, cw, ch);
+                    Some(crate::shared::screen::KittyPlacement {
+                        placement_id,
+                        x,
+                        y,
+                        cols,
+                        rows,
+                        params: placement_params,
+                    })
+                } else {
+                    None
+                };
+                let mut img = crate::shared::screen::KittyImage {
+                    pane_id,
+                    outer_id,
+                    transmit_params,
+                    payload,
+                    placements: Vec::new(),
+                };
+                if let Some(ref p) = placement {
+                    img.placements.push(p.clone());
+                }
+                let transmit_chunks = img.format_transmit_chunks();
+                let placement_seq = placement.as_ref().map(|p| p.format_seq(outer_id));
+
+                let mut replaced_outer_ids = Vec::new();
+                self.sctx.with_screen_mut(|s| {
+                    if pane_id != 0 {
+                        s.kitty_images.retain(|existing| {
+                            if existing.pane_id == pane_id {
+                                replaced_outer_ids.push(existing.outer_id);
+                                false
+                            } else {
+                                true
+                            }
+                        });
+                    }
+                    s.kitty_images.push(img);
+                });
+                for old_id in replaced_outer_ids {
+                    emit_kitty_delete(self.sctx, old_id, true);
+                }
+                for chunk in &transmit_chunks {
+                    screen_write_image(
+                        self.sctx,
+                        crate::tty::ImageProtocol::Kitty,
+                        None,
+                        chunk,
+                    );
+                }
+                if let (Some(p), Some(seq)) = (placement, placement_seq) {
+                    screen_write_image(
+                        self.sctx,
+                        crate::tty::ImageProtocol::Kitty,
+                        Some((p.x, p.y)),
+                        &seq,
+                    );
+                    if p.params.get("C").map(String::as_str) != Some("1") {
+                        let bg = self.ictx.cell.cell.bg as u_int;
+                        for _ in 0..p.rows.saturating_sub(1) {
+                            screen_write_linefeed(self.sctx, 0, bg);
+                        }
+                        screen_write_cursorright(self.sctx, p.cols);
+                    }
+                }
+                if wants_ok && pane_id != 0 && pane_client_has_kitty(&self.ictx.wp) {
+                    input_reply(self.ictx, 1, |out| {
+                        write!(out, "\x1B_Gi={pane_id};OK\x1B\\")
+                    });
+                }
+            }
+            "p" => {
+                let (_transmit_unused, placement_params) = split_kitty_params(&params);
+                let result = self.sctx.with_screen_mut(|s| {
+                    let img = s
+                        .kitty_images
+                        .iter_mut()
+                        .find(|img| img.pane_id == pane_id)?;
+                    let (cols, rows) =
+                        kitty_placement_cells(&img.transmit_params, &placement_params, cw, ch);
+                    let placement = crate::shared::screen::KittyPlacement {
+                        placement_id,
+                        x,
+                        y,
+                        cols,
+                        rows,
+                        params: placement_params,
+                    };
+                    let seq = placement.format_seq(img.outer_id);
+                    if placement_id != 0 {
+                        img.placements.retain(|p| p.placement_id != placement_id);
+                    }
+                    img.placements.push(placement.clone());
+                    Some((img.outer_id, placement, seq))
+                });
+                if let Some((_outer_id, p, seq)) = result {
+                    screen_write_image(
+                        self.sctx,
+                        crate::tty::ImageProtocol::Kitty,
+                        Some((p.x, p.y)),
+                        &seq,
+                    );
+                    if p.params.get("C").map(String::as_str) != Some("1") {
+                        let bg = self.ictx.cell.cell.bg as u_int;
+                        for _ in 0..p.rows.saturating_sub(1) {
+                            screen_write_linefeed(self.sctx, 0, bg);
+                        }
+                        screen_write_cursorright(self.sctx, p.cols);
+                    }
+                    if wants_ok && pane_id != 0 && pane_client_has_kitty(&self.ictx.wp) {
+                        input_reply(self.ictx, 1, |out| {
+                            write!(out, "\x1B_Gi={pane_id};OK\x1B\\")
+                        });
+                    }
+                }
+            }
+            "d" => {
+                let d_mode = params.get("d").map(String::as_str).unwrap_or("a");
+                let free_data = d_mode.bytes().next().is_some_and(|b| b.is_ascii_uppercase());
+                let mut deletes: Vec<(u32, bool)> = Vec::new();
+                self.sctx.with_screen_mut(|s| match d_mode {
+                    "i" => {
+                        if pane_id != 0 {
+                            for img in &mut s.kitty_images {
+                                if img.pane_id == pane_id {
+                                    img.placements.clear();
+                                    deletes.push((img.outer_id, false));
+                                }
+                            }
+                        }
+                    }
+                    "I" => {
+                        if pane_id != 0 {
+                            s.kitty_images.retain(|img| {
+                                if img.pane_id == pane_id {
+                                    deletes.push((img.outer_id, true));
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        }
+                    }
+                    "c" | "C" => {
+                        for img in &mut s.kitty_images {
+                            let before = img.placements.len();
+                            img.placements.retain(|p| {
+                                !(x >= p.x
+                                    && x < p.x.saturating_add(p.cols)
+                                    && y >= p.y
+                                    && y < p.y.saturating_add(p.rows))
+                            });
+                            if img.placements.len() != before {
+                                deletes.push((img.outer_id, free_data && img.placements.is_empty()));
+                            }
+                        }
+                        if free_data {
+                            s.kitty_images.retain(|img| !img.placements.is_empty());
+                        }
+                    }
+                    "p" | "P" => {
+                        for img in &mut s.kitty_images {
+                            if pane_id != 0 && img.pane_id != pane_id {
+                                continue;
+                            }
+                            let before = img.placements.len();
+                            img.placements.retain(|p| p.placement_id != placement_id);
+                            if img.placements.len() != before {
+                                deletes.push((img.outer_id, free_data && img.placements.is_empty()));
+                            }
+                        }
+                        if free_data {
+                            s.kitty_images.retain(|img| !img.placements.is_empty());
+                        }
+                    }
+                    "a" => {
+                        for img in &mut s.kitty_images {
+                            if pane_id == 0 || img.pane_id == pane_id {
+                                img.placements.clear();
+                                deletes.push((img.outer_id, false));
+                            }
+                        }
+                    }
+                    _ => {
+                        s.kitty_images.retain(|img| {
+                            if pane_id == 0 || img.pane_id == pane_id {
+                                deletes.push((img.outer_id, true));
+                                false
+                            } else {
+                                true
+                            }
+                        });
+                    }
+                });
+                for (outer_id, free) in deletes {
+                    emit_kitty_delete(self.sctx, outer_id, free);
+                }
+            }
+            _ => {}
         }
     }
 

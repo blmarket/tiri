@@ -30,6 +30,7 @@ pub(super) const TTY_WAITFG: ::core::ffi::c_int = 0x2000 as ::core::ffi::c_int;
 pub(super) const TTY_WAITBG: ::core::ffi::c_int = 0x4000 as ::core::ffi::c_int;
 pub(super) const TTY_HAVESYNC: ::core::ffi::c_int = 0x10000 as ::core::ffi::c_int;
 pub(super) const TTY_XTERMJS: ::core::ffi::c_int = 0x20000 as ::core::ffi::c_int;
+pub(super) const TTY_HAVEKITTY: ::core::ffi::c_int = 0x40000 as ::core::ffi::c_int;
 pub(super) const TTY_ALL_REQUEST_FLAGS: ::core::ffi::c_int =
     TTY_HAVEDA | TTY_HAVEDA2 | TTY_HAVEXDA | TTY_HAVESYNC;
 pub(super) const TTY_BLOCK_INTERVAL: ::core::ffi::c_int = 100000 as ::core::ffi::c_int;
@@ -107,6 +108,8 @@ pub struct tty {
     pub(super) key_timer: Option<Timer>,
     /// Exclusively owned terminal key tree; cleared on rebuild or tty_close.
     pub(super) key_tree: Option<Box<tty_key>>,
+    /// Outer Kitty image IDs currently placed on this client's terminal.
+    pub(super) placed_kitty_ids: std::collections::BTreeSet<u32>,
 }
 
 impl tty {

@@ -1402,6 +1402,12 @@ fn redraw_draw_pane_prompt(
 ) {
     wp_owner.draw_prompt(dctx);
 }
+fn redraw_draw_pane_images(
+    dctx: &redraw_draw_ctx<'_>,
+    wp_owner: &std::rc::Rc<std::cell::RefCell<window_pane>>,
+) {
+    wp_owner.draw_images(dctx);
+}
 fn redraw_draw(
     client_owner: &ClientRef,
     pane_owner: Option<&std::rc::Rc<std::cell::RefCell<window_pane>>>,
@@ -1555,8 +1561,19 @@ fn redraw_draw_scene(
         redraw_draw_lines(&mut dctx, flags);
     }
     if flags & REDRAW_PANE != 0 {
+        let mut visible_kitty_ids = std::collections::BTreeSet::new();
+        for pane_owner in window_owner
+            .pane_snapshot()
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+            .filter(|pane| pane.is_visible())
+        {
+            visible_kitty_ids.extend(pane_owner.visible_kitty_ids());
+        }
+        crate::tty::tty_sync_kitty_images(client_owner, &visible_kitty_ids);
         if let Some(wp) = wp {
             redraw_draw_pane_prompt(&mut dctx, wp);
+            redraw_draw_pane_images(&dctx, wp);
         } else {
             for pane_owner in window_owner
                 .pane_snapshot()
@@ -1565,6 +1582,7 @@ fn redraw_draw_scene(
                 .filter(|pane| pane.is_visible())
             {
                 redraw_draw_pane_prompt(&mut dctx, &pane_owner);
+                redraw_draw_pane_images(&dctx, &pane_owner);
             }
         }
     }

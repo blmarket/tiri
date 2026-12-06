@@ -37,6 +37,7 @@ impl TerminalHost for Host {
                 self.state.synchronized_output = true;
                 self.state.supports_synchronized_output = self.features.contains(&c"sync");
             }
+            Kind::KittyGraphics => {}
         }
     }
 }

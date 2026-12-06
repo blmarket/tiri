@@ -1,10 +1,11 @@
 use super::input::TerminalInput;
 use super::model::{
     TERM_256COLOURS, TERM_DECFRA, TERM_DECSLRM, TERM_INVALIDMS, TERM_NOAM, TERM_RGBCOLOURS,
-    TERM_VT100LIKE, TTY_ALL_REQUEST_FLAGS, TTY_BLOCK, TTY_BLOCK_INTERVAL, TTY_FREEZE, TTY_HAVEDA,
-    TTY_HAVEDA2, TTY_HAVESYNC, TTY_HAVEXDA, TTY_NOBLOCK, TTY_NOCURSOR, TTY_OPENED, TTY_OSC52QUERY,
-    TTY_QUERY_TIMEOUT, TTY_REQUEST_LIMIT, TTY_STARTED, TTY_TIMER, TTY_WAITBG, TTY_WAITFG,
-    TTY_WINSIZEQUERY, TTY_XTERMJS, terminal_set, terminal_value, tty, tty_term,
+    TERM_SIXEL, TERM_VT100LIKE, TTY_ALL_REQUEST_FLAGS, TTY_BLOCK, TTY_BLOCK_INTERVAL, TTY_FREEZE,
+    TTY_HAVEDA, TTY_HAVEDA2, TTY_HAVEKITTY, TTY_HAVESYNC, TTY_HAVEXDA, TTY_NOBLOCK, TTY_NOCURSOR,
+    TTY_OPENED, TTY_OSC52QUERY, TTY_QUERY_TIMEOUT, TTY_REQUEST_LIMIT, TTY_STARTED, TTY_TIMER,
+    TTY_WAITBG, TTY_WAITFG, TTY_WINSIZEQUERY, TTY_XTERMJS, terminal_set, terminal_value, tty,
+    tty_term,
 };
 use super::output::{
     terminal_term, tty_add, tty_attributes, tty_cursor, tty_cursor_pane,
@@ -566,6 +567,9 @@ pub fn tty_send_requests(tty: &ClientRef) {
         return;
     }
     if terminal_term(tty).flags & TERM_VT100LIKE != 0 {
+        if !terminal_value!(tty, flags) & TTY_HAVEKITTY != 0 {
+            tty_puts(tty, c"\x1B_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1B\\");
+        }
         if !terminal_value!(tty, flags) & TTY_HAVEDA != 0 {
             tty_puts(tty, c"\x1B[c");
         }
@@ -1503,6 +1507,92 @@ fn tty_client_ready(ctx: &tty_ctx, owner: &ClientRef) -> bool {
         || (flags & CLIENT_REDRAWWINDOW as u64 == 0 && terminal.flags & TTY_FREEZE == 0)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImageProtocol {
+    Sixel,
+    Kitty,
+}
+
+pub fn tty_has_kitty(owner: &ClientRef) -> bool {
+    owner.borrow_terminal().flags & TTY_HAVEKITTY != 0
+}
+
+fn parse_kitty_tracking_event(bytes: &[u8]) -> Option<(u8, u32)> {
+    let body = bytes.strip_prefix(b"\x1B_G")?.strip_suffix(b"\x1B\\")?;
+    let kv = match body.iter().position(|&b| b == b';') {
+        Some(pos) => &body[..pos],
+        None => body,
+    };
+    let kv_str = std::str::from_utf8(kv).ok()?;
+    let mut action = None;
+    let mut id = None;
+    for pair in kv_str.split(',') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "a" => action = v.as_bytes().first().copied(),
+                "i" => id = v.parse::<u32>().ok(),
+                _ => {}
+            }
+        }
+    }
+    Some((action?, id?))
+}
+
+pub fn tty_sync_kitty_images(owner: &ClientRef, visible_ids: &std::collections::BTreeSet<u32>) {
+    if terminal_value!(owner, flags) & TTY_HAVEKITTY == 0
+        || terminal_value!(owner, flags) & TTY_STARTED == 0
+    {
+        return;
+    }
+    let stale: Vec<u32> = owner
+        .borrow_terminal()
+        .placed_kitty_ids
+        .iter()
+        .copied()
+        .filter(|id| !visible_ids.contains(id))
+        .collect();
+    for id in stale {
+        let seq = format!("\x1B_Ga=d,d=I,i={id},q=2\x1B\\");
+        tty_emit_image(owner, ImageProtocol::Kitty, None, seq.as_bytes());
+    }
+}
+
+pub fn tty_emit_image(
+    owner: &ClientRef,
+    protocol: ImageProtocol,
+    pos: Option<(u_int, u_int)>,
+    bytes: &[u8],
+) {
+    let supported = match protocol {
+        ImageProtocol::Sixel => terminal_term(owner).flags & TERM_SIXEL != 0,
+        ImageProtocol::Kitty => terminal_value!(owner, flags) & TTY_HAVEKITTY != 0,
+    };
+    if !supported || terminal_value!(owner, flags) & TTY_STARTED == 0 {
+        return;
+    }
+    if protocol == ImageProtocol::Kitty {
+        if let Some((action, id)) = parse_kitty_tracking_event(bytes) {
+            let mut terminal = owner.borrow_terminal_mut();
+            match action {
+                b'p' | b'T' => {
+                    terminal.placed_kitty_ids.insert(id);
+                }
+                b'd' => {
+                    terminal.placed_kitty_ids.remove(&id);
+                }
+                _ => {}
+            }
+        }
+    }
+    terminal_set!(owner, flags, |=, TTY_NOBLOCK);
+    if let Some((x, y)) = pos {
+        let cup = format!("\x1B[{};{}H", y + 1, x + 1);
+        tty_add(owner, cup.as_bytes());
+    }
+    tty_add(owner, bytes);
+    tty_invalidate(owner);
+}
+
 /// A screen update replayed on every client showing that screen.
 #[derive(Clone, Copy)]
 pub enum TtyCmd<'a> {
@@ -1514,6 +1604,7 @@ pub enum TtyCmd<'a> {
     ClearScreen,
     SetSelection,
     RawString,
+    Image(ImageProtocol, Option<(u_int, u_int)>),
     InsertCharacter(&'a screen_write_ctx<'a>),
     DeleteCharacter(&'a screen_write_ctx<'a>),
     InsertLine(&'a screen_write_ctx<'a>),
@@ -1536,6 +1627,7 @@ fn tty_cmd(owner: &ClientRef, ctx: &tty_ctx, cmd: TtyCmd<'_>) {
         TtyCmd::ClearScreen => tty_cmd_clearscreen(owner, ctx),
         TtyCmd::SetSelection => tty_cmd_setselection(owner, ctx),
         TtyCmd::RawString => tty_cmd_rawstring(owner, ctx),
+        TtyCmd::Image(protocol, pos) => tty_cmd_image(owner, ctx, protocol, pos),
         TtyCmd::InsertCharacter(s) => tty_cmd_insertcharacter(owner, ctx, s),
         TtyCmd::DeleteCharacter(s) => tty_cmd_deletecharacter(owner, ctx, s),
         TtyCmd::InsertLine(s) => tty_cmd_insertline(owner, ctx, s),
@@ -2047,6 +2139,25 @@ fn tty_cmd_rawstring(owner: &ClientRef, ctx: &tty_ctx) {
         tty_add(terminal, ctx.data.bytes());
         tty_invalidate(terminal);
     };
+}
+fn tty_cmd_image(
+    owner: &ClientRef,
+    ctx: &tty_ctx,
+    protocol: ImageProtocol,
+    pos: Option<(u_int, u_int)>,
+) {
+    let screen_pos = match pos {
+        Some((px, py)) => {
+            let wx = (ctx.xoff as u_int).wrapping_add(px);
+            let wy = (ctx.yoff as u_int).wrapping_add(py);
+            if wx < ctx.wox || wy < ctx.woy {
+                return;
+            }
+            Some((wx - ctx.wox, wy - ctx.woy))
+        }
+        None => None,
+    };
+    tty_emit_image(owner, protocol, screen_pos, ctx.data.bytes());
 }
 fn tty_cmd_syncstart(owner: &ClientRef, ctx: &tty_ctx) {
     let sync = if ctx.flags & TTY_CTX_OVERLAY_SYNC != 0 {

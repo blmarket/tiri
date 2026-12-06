@@ -1045,7 +1045,7 @@ fn format_cb_version(_ft: &mut format_tree) -> Option<CString> {
     Some(getversion().to_owned())
 }
 fn format_cb_sixel_support(_ft: &mut format_tree) -> Option<CString> {
-    Some(c"0".to_owned())
+    Some(c"1".to_owned())
 }
 fn format_cb_active_window_index(ft: &mut format_tree) -> Option<CString> {
     match ft.s.upgrade()?.format_value(c"active_window_index", ft)? {

@@ -340,6 +340,67 @@ pub(super) fn draw_scrollbar(
     }
 }
 
+pub(super) fn draw_images(
+    wp_owner: &Rc<RefCell<window_pane>>,
+    dctx: &redraw_draw_ctx<'_>,
+) {
+    let Some(client) = dctx.scene.c.upgrade() else {
+        return;
+    };
+    let (_sx, _sy, xoff, yoff) = wp_owner.geometry();
+    let (sixel, kitty) = {
+        let pane = wp_owner.borrow();
+        if !pane.modes.is_empty() {
+            return;
+        }
+        (
+            pane.base.sixel_images.clone(),
+            pane.base.kitty_images.clone(),
+        )
+    };
+    if sixel.is_empty() && kitty.is_empty() {
+        return;
+    }
+    let ox = dctx.scene.ox as i32;
+    let oy = dctx.scene.oy as i32;
+    let y_base = if dctx.flags & REDRAW_STATUS_TOP != 0 {
+        dctx.status_lines as i32
+    } else {
+        0
+    };
+    for img in sixel {
+        let sx = xoff + img.x as i32 - ox;
+        let sy = yoff + img.y as i32 - oy + y_base;
+        if sx >= 0 && sy >= 0 {
+            crate::tty::tty_emit_image(
+                &client,
+                crate::tty::ImageProtocol::Sixel,
+                Some((sx as u_int, sy as u_int)),
+                &img.seq,
+            );
+        }
+    }
+    for img in kitty {
+        for chunk in img.format_transmit_chunks() {
+            crate::tty::tty_emit_image(&client, crate::tty::ImageProtocol::Kitty, None, &chunk);
+        }
+        for p in &img.placements {
+            let sx = xoff + p.x as i32 - ox;
+            let sy = yoff + p.y as i32 - oy + y_base;
+            if sx < 0 || sy < 0 {
+                continue;
+            }
+            let seq = p.format_seq(img.outer_id);
+            crate::tty::tty_emit_image(
+                &client,
+                crate::tty::ImageProtocol::Kitty,
+                Some((sx as u_int, sy as u_int)),
+                &seq,
+            );
+        }
+    }
+}
+
 pub(super) fn draw_prompt(wp_owner: &Rc<RefCell<window_pane>>, dctx: &mut redraw_draw_ctx<'_>) {
     let prompt = wp_owner
         .borrow()

@@ -16,7 +16,8 @@ use crate::winlink::winlink_window;
 
 use super::control::tty_update_features;
 use super::model::{
-    TTY_ALL_REQUEST_FLAGS, TTY_BRACKETPASTE, TTY_HAVEDA, TTY_HAVEDA2, TTY_HAVESYNC, TTY_HAVEXDA,
+    TTY_ALL_REQUEST_FLAGS, TTY_BRACKETPASTE, TTY_HAVEDA, TTY_HAVEDA2, TTY_HAVEKITTY, TTY_HAVESYNC,
+    TTY_HAVEXDA,
     TTY_OSC52QUERY, TTY_TIMER, TTY_WAITBG, TTY_WAITFG, TTY_WINSIZEQUERY, TTY_XTERMJS, tty, tty_key,
 };
 use super::output::tty_invalidate;
@@ -1777,6 +1778,28 @@ fn tty_keys_next_input(
                                     5025795842197473417 => {}
                                     16977559109335092698 => {}
                                     _ => {
+                                        match tty_keys_terminal_reply(
+                                            terminal_client_owner,
+                                            tiri_vt::TerminalReplyKind::KittyGraphics,
+                                            bytes,
+                                            &mut size,
+                                        ) {
+                                            0 => {
+                                                key = KEYC_UNKNOWN as ::core::ffi::c_ulong
+                                                    as key_code;
+                                                current_block = 5025795842197473417;
+                                            }
+                                            1 => {
+                                                current_block = 16977559109335092698;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                match current_block {
+                                    5025795842197473417 => {}
+                                    16977559109335092698 => {}
+                                    _ => {
                                         let (res, report) = tty_keys_colours(
                                             Some(diagnostic_name.as_deref().unwrap_or(c"(null)")),
                                             bytes,
@@ -2640,6 +2663,7 @@ impl tiri_vt::TerminalHost for TerminalReplyHost<'_> {
         if let Some(version) = report.version {
             self.0.record_terminal_type(version);
         }
+        let mut redraw = true;
         {
             let mut terminal = self.0.borrow_terminal_mut();
             if let Some(xtermjs) = report.xtermjs {
@@ -2649,14 +2673,23 @@ impl tiri_vt::TerminalHost for TerminalReplyHost<'_> {
                     terminal.flags &= !TTY_XTERMJS;
                 }
             }
-            terminal.flags |= match report.kind {
-                tiri_vt::TerminalReplyKind::PrimaryAttributes => TTY_HAVEDA,
-                tiri_vt::TerminalReplyKind::SecondaryAttributes => TTY_HAVEDA2,
-                tiri_vt::TerminalReplyKind::ExtendedAttributes => TTY_HAVEXDA,
-                tiri_vt::TerminalReplyKind::SynchronizedOutput => TTY_HAVESYNC,
-            };
+            match report.kind {
+                tiri_vt::TerminalReplyKind::PrimaryAttributes => terminal.flags |= TTY_HAVEDA,
+                tiri_vt::TerminalReplyKind::SecondaryAttributes => terminal.flags |= TTY_HAVEDA2,
+                tiri_vt::TerminalReplyKind::ExtendedAttributes => terminal.flags |= TTY_HAVEXDA,
+                tiri_vt::TerminalReplyKind::SynchronizedOutput => terminal.flags |= TTY_HAVESYNC,
+                tiri_vt::TerminalReplyKind::KittyGraphics => {
+                    if report.kitty_ok == Some(true) && terminal.flags & TTY_HAVEKITTY == 0 {
+                        terminal.flags |= TTY_HAVEKITTY;
+                    } else {
+                        redraw = false;
+                    }
+                }
+            }
         }
-        tty_update_features(self.0);
+        if redraw {
+            tty_update_features(self.0);
+        }
     }
 }
 

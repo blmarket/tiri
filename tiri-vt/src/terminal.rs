@@ -6,6 +6,7 @@ pub enum TerminalReplyKind {
     SecondaryAttributes,
     ExtendedAttributes,
     SynchronizedOutput,
+    KittyGraphics,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -24,6 +25,7 @@ impl TerminalReplyState {
             TerminalReplyKind::SecondaryAttributes => self.secondary_attributes,
             TerminalReplyKind::ExtendedAttributes => self.extended_attributes,
             TerminalReplyKind::SynchronizedOutput => self.synchronized_output,
+            TerminalReplyKind::KittyGraphics => false,
         }
     }
 }
@@ -35,6 +37,7 @@ pub struct TerminalReport<'a> {
     pub terminal: Option<&'static CStr>,
     pub version: Option<&'a CStr>,
     pub xtermjs: Option<bool>,
+    pub kitty_ok: Option<bool>,
 }
 
 pub trait TerminalHost {
@@ -63,6 +66,7 @@ pub fn parse_terminal_reply(
         terminal: None,
         version: None,
         xtermjs: None,
+        kitty_ok: None,
     };
     let size = match kind {
         TerminalReplyKind::PrimaryAttributes | TerminalReplyKind::SecondaryAttributes => {
@@ -154,6 +158,25 @@ pub fn parse_terminal_reply(
             .map(|(_, name)| name);
             host.terminal_report(report);
             return Ok(5 + end);
+        }
+        TerminalReplyKind::KittyGraphics => {
+            match_prefix(bytes, b"\x1b_G")?;
+            let mut end = 0;
+            loop {
+                if end == 128 {
+                    return Err(ReplyError::Unrecognized);
+                }
+                let byte = *bytes.get(3 + end).ok_or(ReplyError::Incomplete)?;
+                if end > 0 && bytes[2 + end] == 0x1b && byte == b'\\' {
+                    break;
+                }
+                end += 1;
+            }
+            let body = &bytes[3..3 + end - 1];
+            if body == b"OK" || body.ends_with(b";OK") {
+                report.kitty_ok = Some(true);
+            }
+            4 + end
         }
     };
     host.terminal_report(report);
