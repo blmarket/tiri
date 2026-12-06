@@ -360,7 +360,7 @@ fn split_kitty_params(
     let mut transmit = std::collections::BTreeMap::new();
     let mut placement = std::collections::BTreeMap::new();
     for (k, v) in params {
-        if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+        if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q") {
             continue;
         }
         if is_kitty_placement_key(k) {
@@ -372,42 +372,201 @@ fn split_kitty_params(
     (transmit, placement)
 }
 
+fn decode_b64_prefix<const N: usize>(input: &[u8]) -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    let mut out_len = 0usize;
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for &b in input {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out[out_len] = ((buf >> bits) & 0xFF) as u8;
+            out_len += 1;
+            if out_len == N {
+                return Some(out);
+            }
+        }
+    }
+    None
+}
+
+fn parse_png_dimensions_from_b64(payload: &[u8]) -> Option<(u32, u32)> {
+    let hdr = decode_b64_prefix::<24>(payload)?;
+    if &hdr[0..8] != b"\x89PNG\r\n\x1a\n" || &hdr[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
+    let h = u32::from_be_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
+    if w > 0 && h > 0 { Some((w, h)) } else { None }
+}
+
+fn kitty_image_pixel_size(
+    transmit_params: &std::collections::BTreeMap<String, String>,
+    payload: &[u8],
+) -> Option<(u32, u32)> {
+    if transmit_params.get("f").map(String::as_str) == Some("100") {
+        if let Some(dims) = parse_png_dimensions_from_b64(payload) {
+            return Some(dims);
+        }
+    }
+    let s = transmit_params
+        .get("s")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)?;
+    let v = transmit_params
+        .get("v")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)?;
+    Some((s, v))
+}
+
 fn kitty_placement_cells(
+    pixel_size: Option<(u32, u32)>,
     transmit_params: &std::collections::BTreeMap<String, String>,
     placement_params: &std::collections::BTreeMap<String, String>,
     cw: u32,
     ch: u32,
 ) -> (u_int, u_int) {
-    let cols = placement_params
+    let cw = cw.max(1);
+    let ch = ch.max(1);
+    let c_param = placement_params
         .get("c")
         .and_then(|v| v.parse::<u32>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or_else(|| {
+        .filter(|&v| v > 0);
+    let r_param = placement_params
+        .get("r")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0);
+    if let (Some(c), Some(r)) = (c_param, r_param) {
+        return (c, r);
+    }
+
+    let img_w = pixel_size
+        .map(|(w, _)| w)
+        .or_else(|| {
             transmit_params
                 .get("s")
                 .and_then(|v| v.parse::<u32>().ok())
                 .filter(|&v| v > 0)
-                .map(|px| px.div_ceil(cw).max(1))
-                .unwrap_or(1)
-        });
-    let rows = placement_params
-        .get("r")
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or_else(|| {
+        })
+        .unwrap_or(0);
+    let img_h = pixel_size
+        .map(|(_, h)| h)
+        .or_else(|| {
             transmit_params
                 .get("v")
                 .and_then(|v| v.parse::<u32>().ok())
                 .filter(|&v| v > 0)
-                .map(|px| px.div_ceil(ch).max(1))
-                .unwrap_or(1)
-        });
-    (cols, rows)
+        })
+        .unwrap_or(0);
+    let src_x = placement_params
+        .get("x")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let src_y = placement_params
+        .get("y")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let src_w = placement_params
+        .get("w")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .map(|w| if img_w > 0 { w.min(img_w.saturating_sub(src_x)) } else { w })
+        .unwrap_or_else(|| img_w.saturating_sub(src_x));
+    let src_h = placement_params
+        .get("h")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .map(|h| if img_h > 0 { h.min(img_h.saturating_sub(src_y)) } else { h })
+        .unwrap_or_else(|| img_h.saturating_sub(src_y));
+
+    match (c_param, r_param) {
+        (Some(c), None) => {
+            let rows = if src_w > 0 && src_h > 0 {
+                let calc_w = u64::from(c) * u64::from(cw);
+                let calc_h =
+                    (calc_w * u64::from(src_h) + u64::from(src_w) / 2) / u64::from(src_w);
+                calc_h.div_ceil(u64::from(ch)).max(1) as u32
+            } else {
+                1
+            };
+            (c, rows)
+        }
+        (None, Some(r)) => {
+            let cols = if src_w > 0 && src_h > 0 {
+                let calc_h = u64::from(r) * u64::from(ch);
+                let calc_w =
+                    (calc_h * u64::from(src_w) + u64::from(src_h) / 2) / u64::from(src_h);
+                calc_w.div_ceil(u64::from(cw)).max(1) as u32
+            } else {
+                1
+            };
+            (cols, r)
+        }
+        (None, None) => {
+            let cols = if src_w > 0 { src_w.div_ceil(cw).max(1) } else { 1 };
+            let rows = if src_h > 0 { src_h.div_ceil(ch).max(1) } else { 1 };
+            (cols, rows)
+        }
+        (Some(c), Some(r)) => (c, r),
+    }
 }
 
-fn emit_kitty_delete(sctx: &mut screen_write_ctx, outer_id: u32, free_data: bool) {
+fn advance_cursor_for_kitty_placement(
+    sctx: &mut screen_write_ctx,
+    bg: u_int,
+    x: u_int,
+    cols: u_int,
+    rows: u_int,
+) {
+    let (pane_sx, pane_sy, rupper, rlower, cy) = sctx.with_screen(|s| {
+        (s.grid().sx, s.grid().sy, s.rupper, s.rlower, s.cy)
+    });
+    let target_x = x.saturating_add(cols);
+    let wraps = target_x >= pane_sx;
+    let requested_rows = rows.saturating_sub(1).saturating_add(u32::from(wraps));
+    let rows_before_scroll = if cy >= rupper && cy <= rlower {
+        rlower.saturating_sub(cy)
+    } else {
+        0
+    };
+    let rows_to_move = requested_rows.min(rows_before_scroll.saturating_add(pane_sy));
+    for _ in 0..rows_to_move {
+        screen_write_linefeed(sctx, 0, bg);
+    }
+    screen_write_carriagereturn(sctx);
+    if !wraps && target_x > 0 {
+        screen_write_cursorright(sctx, target_x);
+    }
+}
+
+fn emit_kitty_delete(
+    sctx: &mut screen_write_ctx,
+    outer_id: u32,
+    placement_id: Option<u32>,
+    free_data: bool,
+) {
     let mode = if free_data { 'I' } else { 'i' };
-    let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+    let seq = match placement_id.filter(|&p| p != 0) {
+        Some(pid) => format!("\x1B_Ga=d,d={mode},i={outer_id},p={pid},q=2\x1B\\"),
+        None => format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\"),
+    };
     screen_write_image(
         sctx,
         crate::tty::ImageProtocol::Kitty,
@@ -1029,7 +1188,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
         input_reset_cell(self.ictx);
         let old_kitty_ids = self.sctx.with_screen(screen::kitty_outer_ids);
         for outer_id in old_kitty_ids {
-            emit_kitty_delete(self.sctx, outer_id, true);
+            emit_kitty_delete(self.sctx, outer_id, None, true);
         }
         self.sctx.with_screen_mut(screen::clear_images);
         screen_write_reset(self.sctx);
@@ -1645,11 +1804,31 @@ impl VtHost for ScreenVtHost<'_, '_> {
         // A new explicit action (e.g. a=d, a=p, a=T, a=t) while a chunked
         // transfer is pending aborts the incomplete pending transfer rather
         // than being swallowed as its final chunk.
-        let is_new_command = params.contains_key("a");
         let more = params.get("m").map(String::as_str) == Some("1");
+        let is_continuation = self.sctx.with_screen(|s| {
+            let Some(pending) = s.kitty_pending.as_ref() else {
+                return false;
+            };
+            let Some(act) = params.get("a").map(String::as_str) else {
+                return true;
+            };
+            if !matches!(act, "t" | "T" | "f") {
+                return false;
+            }
+            let pending_act = pending.params.get("a").map(String::as_str).unwrap_or("t");
+            if act != pending_act {
+                return false;
+            }
+            if let Some(id) = params.get("i") {
+                if pending.params.get("i") != Some(id) {
+                    return false;
+                }
+            }
+            params.contains_key("m")
+        });
         let (params, payload, x, y) = if more {
             self.sctx.with_screen_mut(|s| {
-                if !is_new_command {
+                if is_continuation {
                     if let Some(pending) = s.kitty_pending.as_mut() {
                         pending.payload.extend_from_slice(payload_bytes);
                         return;
@@ -1663,7 +1842,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 });
             });
             return;
-        } else if !is_new_command {
+        } else if is_continuation {
             if let Some(mut pending) = self.sctx.with_screen_mut(|s| s.kitty_pending.take()) {
                 pending.payload.extend_from_slice(payload_bytes);
                 (pending.params, pending.payload, pending.x, pending.y)
@@ -1698,13 +1877,21 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 let outer_id =
                     NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let (transmit_params, placement_params) = split_kitty_params(&params);
+                let pixel_size = kitty_image_pixel_size(&transmit_params, &payload);
+                let move_cursor =
+                    placed && placement_params.get("C").map(String::as_str) != Some("1");
                 let placement = if placed {
-                    let (cols, rows) =
-                        kitty_placement_cells(&transmit_params, &placement_params, cw, ch);
+                    let (cols, rows) = kitty_placement_cells(
+                        pixel_size,
+                        &transmit_params,
+                        &placement_params,
+                        cw,
+                        ch,
+                    );
                     Some(crate::shared::screen::KittyPlacement {
                         placement_id,
                         x,
-                        y,
+                        y: y as i32,
                         cols,
                         rows,
                         params: placement_params,
@@ -1715,6 +1902,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 let mut img = crate::shared::screen::KittyImage {
                     pane_id,
                     outer_id,
+                    pixel_size,
                     transmit_params,
                     payload,
                     placements: Vec::new(),
@@ -1723,7 +1911,6 @@ impl VtHost for ScreenVtHost<'_, '_> {
                     img.placements.push(p.clone());
                 }
                 let transmit_chunks = img.format_transmit_chunks();
-                let placement_seq = placement.as_ref().map(|p| p.format_seq(outer_id));
 
                 let mut replaced_outer_ids = Vec::new();
                 self.sctx.with_screen_mut(|s| {
@@ -1740,7 +1927,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                     s.kitty_images.push(img);
                 });
                 for old_id in replaced_outer_ids {
-                    emit_kitty_delete(self.sctx, old_id, true);
+                    emit_kitty_delete(self.sctx, old_id, None, true);
                 }
                 for chunk in &transmit_chunks {
                     screen_write_image(
@@ -1750,19 +1937,46 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         chunk,
                     );
                 }
-                if let (Some(p), Some(seq)) = (placement, placement_seq) {
-                    screen_write_image(
-                        self.sctx,
-                        crate::tty::ImageProtocol::Kitty,
-                        Some((p.x, p.y)),
-                        &seq,
-                    );
-                    if p.params.get("C").map(String::as_str) != Some("1") {
+                if let Some(p) = placement {
+                    if move_cursor {
                         let bg = self.ictx.cell.cell.bg as u_int;
-                        for _ in 0..p.rows.saturating_sub(1) {
-                            screen_write_linefeed(self.sctx, 0, bg);
+                        advance_cursor_for_kitty_placement(self.sctx, bg, p.x, p.cols, p.rows);
+                    }
+                    let emit = self.sctx.with_screen(|s| {
+                        let pane_sx = s.grid().sx;
+                        let pane_sy = s.grid().sy;
+                        let cur = s
+                            .kitty_images
+                            .iter()
+                            .find(|img| img.outer_id == outer_id)
+                            .and_then(|img| img.placements.last())?;
+                        if cur.x >= pane_sx
+                            || cur.y >= pane_sy as i32
+                            || cur.y.saturating_add(cur.rows.max(1) as i32) <= 0
+                        {
+                            return None;
                         }
-                        screen_write_cursorright(self.sctx, p.cols);
+                        let clip_top = (-cur.y).max(0) as u32;
+                        let emit_y = cur.y.max(0) as u32;
+                        let visible_rows = cur
+                            .rows
+                            .saturating_sub(clip_top)
+                            .min(pane_sy.saturating_sub(emit_y));
+                        let seq = cur.format_seq_clipped(
+                            outer_id,
+                            pixel_size,
+                            clip_top,
+                            visible_rows,
+                        );
+                        Some((cur.x, emit_y, seq))
+                    });
+                    if let Some((emit_x, emit_y, seq)) = emit {
+                        screen_write_image(
+                            self.sctx,
+                            crate::tty::ImageProtocol::Kitty,
+                            Some((emit_x, emit_y)),
+                            &seq,
+                        );
                     }
                 }
                 if wants_ok && pane_id != 0 && pane_client_has_kitty(&self.ictx.wp) {
@@ -1773,41 +1987,73 @@ impl VtHost for ScreenVtHost<'_, '_> {
             }
             "p" => {
                 let (_transmit_unused, placement_params) = split_kitty_params(&params);
+                let move_cursor = placement_params.get("C").map(String::as_str) != Some("1");
                 let result = self.sctx.with_screen_mut(|s| {
                     let img = s
                         .kitty_images
                         .iter_mut()
                         .find(|img| img.pane_id == pane_id)?;
-                    let (cols, rows) =
-                        kitty_placement_cells(&img.transmit_params, &placement_params, cw, ch);
+                    let (cols, rows) = kitty_placement_cells(
+                        img.pixel_size,
+                        &img.transmit_params,
+                        &placement_params,
+                        cw,
+                        ch,
+                    );
                     let placement = crate::shared::screen::KittyPlacement {
                         placement_id,
                         x,
-                        y,
+                        y: y as i32,
                         cols,
                         rows,
                         params: placement_params,
                     };
-                    let seq = placement.format_seq(img.outer_id);
                     if placement_id != 0 {
                         img.placements.retain(|p| p.placement_id != placement_id);
                     }
                     img.placements.push(placement.clone());
-                    Some((img.outer_id, placement, seq))
+                    Some((img.outer_id, img.pixel_size, placement))
                 });
-                if let Some((_outer_id, p, seq)) = result {
-                    screen_write_image(
-                        self.sctx,
-                        crate::tty::ImageProtocol::Kitty,
-                        Some((p.x, p.y)),
-                        &seq,
-                    );
-                    if p.params.get("C").map(String::as_str) != Some("1") {
+                if let Some((outer_id, pixel_size, p)) = result {
+                    if move_cursor {
                         let bg = self.ictx.cell.cell.bg as u_int;
-                        for _ in 0..p.rows.saturating_sub(1) {
-                            screen_write_linefeed(self.sctx, 0, bg);
+                        advance_cursor_for_kitty_placement(self.sctx, bg, p.x, p.cols, p.rows);
+                    }
+                    let emit = self.sctx.with_screen(|s| {
+                        let pane_sx = s.grid().sx;
+                        let pane_sy = s.grid().sy;
+                        let cur = s
+                            .kitty_images
+                            .iter()
+                            .find(|img| img.outer_id == outer_id)
+                            .and_then(|img| img.placements.last())?;
+                        if cur.x >= pane_sx
+                            || cur.y >= pane_sy as i32
+                            || cur.y.saturating_add(cur.rows.max(1) as i32) <= 0
+                        {
+                            return None;
                         }
-                        screen_write_cursorright(self.sctx, p.cols);
+                        let clip_top = (-cur.y).max(0) as u32;
+                        let emit_y = cur.y.max(0) as u32;
+                        let visible_rows = cur
+                            .rows
+                            .saturating_sub(clip_top)
+                            .min(pane_sy.saturating_sub(emit_y));
+                        let seq = cur.format_seq_clipped(
+                            outer_id,
+                            pixel_size,
+                            clip_top,
+                            visible_rows,
+                        );
+                        Some((cur.x, emit_y, seq))
+                    });
+                    if let Some((emit_x, emit_y, seq)) = emit {
+                        screen_write_image(
+                            self.sctx,
+                            crate::tty::ImageProtocol::Kitty,
+                            Some((emit_x, emit_y)),
+                            &seq,
+                        );
                     }
                     if wants_ok && pane_id != 0 && pane_client_has_kitty(&self.ictx.wp) {
                         input_reply(self.ictx, 1, |out| {
@@ -1819,41 +2065,66 @@ impl VtHost for ScreenVtHost<'_, '_> {
             "d" => {
                 let d_mode = params.get("d").map(String::as_str).unwrap_or("a");
                 let free_data = d_mode.bytes().next().is_some_and(|b| b.is_ascii_uppercase());
-                let mut deletes: Vec<(u32, bool)> = Vec::new();
+                let mut deletes: Vec<(u32, Option<u32>, bool)> = Vec::new();
                 self.sctx.with_screen_mut(|s| match d_mode {
                     "i" => {
                         if pane_id != 0 {
                             for img in &mut s.kitty_images {
                                 if img.pane_id == pane_id {
-                                    img.placements.clear();
-                                    deletes.push((img.outer_id, false));
+                                    if placement_id != 0 {
+                                        let before = img.placements.len();
+                                        img.placements.retain(|p| p.placement_id != placement_id);
+                                        if img.placements.len() != before {
+                                            deletes.push((img.outer_id, Some(placement_id), false));
+                                        }
+                                    } else {
+                                        img.placements.clear();
+                                        deletes.push((img.outer_id, None, false));
+                                    }
                                 }
                             }
                         }
                     }
                     "I" => {
                         if pane_id != 0 {
-                            s.kitty_images.retain(|img| {
-                                if img.pane_id == pane_id {
-                                    deletes.push((img.outer_id, true));
-                                    false
-                                } else {
+                            s.kitty_images.retain_mut(|img| {
+                                if img.pane_id != pane_id {
+                                    return true;
+                                }
+                                if placement_id != 0 {
+                                    let before = img.placements.len();
+                                    img.placements.retain(|p| p.placement_id != placement_id);
+                                    if img.placements.len() != before {
+                                        if img.placements.is_empty() {
+                                            deletes.push((img.outer_id, None, true));
+                                            return false;
+                                        }
+                                        deletes.push((img.outer_id, Some(placement_id), false));
+                                    }
                                     true
+                                } else {
+                                    deletes.push((img.outer_id, None, true));
+                                    false
                                 }
                             });
                         }
                     }
                     "c" | "C" => {
+                        let cy_i = y as i32;
                         for img in &mut s.kitty_images {
                             let before = img.placements.len();
                             img.placements.retain(|p| {
                                 !(x >= p.x
-                                    && x < p.x.saturating_add(p.cols)
-                                    && y >= p.y
-                                    && y < p.y.saturating_add(p.rows))
+                                    && x < p.x.saturating_add(p.cols.max(1))
+                                    && cy_i >= p.y
+                                    && cy_i < p.y.saturating_add(p.rows.max(1) as i32))
                             });
                             if img.placements.len() != before {
-                                deletes.push((img.outer_id, free_data && img.placements.is_empty()));
+                                deletes.push((
+                                    img.outer_id,
+                                    None,
+                                    free_data && img.placements.is_empty(),
+                                ));
                             }
                         }
                         if free_data {
@@ -1861,14 +2132,109 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         }
                     }
                     "p" | "P" => {
-                        for img in &mut s.kitty_images {
-                            if pane_id != 0 && img.pane_id != pane_id {
-                                continue;
+                        if placement_id != 0 {
+                            for img in &mut s.kitty_images {
+                                if pane_id != 0 && img.pane_id != pane_id {
+                                    continue;
+                                }
+                                let before = img.placements.len();
+                                img.placements.retain(|p| p.placement_id != placement_id);
+                                if img.placements.len() != before {
+                                    let free = free_data && img.placements.is_empty();
+                                    deletes.push((
+                                        img.outer_id,
+                                        if free { None } else { Some(placement_id) },
+                                        free,
+                                    ));
+                                }
                             }
+                        } else if params.contains_key("x") || params.contains_key("y") {
+                            let tx = params
+                                .get("x")
+                                .and_then(|v| v.parse::<u32>().ok())
+                                .unwrap_or(1)
+                                .saturating_sub(1);
+                            let ty = params
+                                .get("y")
+                                .and_then(|v| v.parse::<u32>().ok())
+                                .unwrap_or(1)
+                                .saturating_sub(1) as i32;
+                            for img in &mut s.kitty_images {
+                                let before = img.placements.len();
+                                img.placements.retain(|p| {
+                                    !(tx >= p.x
+                                        && tx < p.x.saturating_add(p.cols.max(1))
+                                        && ty >= p.y
+                                        && ty < p.y.saturating_add(p.rows.max(1) as i32))
+                                });
+                                if img.placements.len() != before {
+                                    deletes.push((
+                                        img.outer_id,
+                                        None,
+                                        free_data && img.placements.is_empty(),
+                                    ));
+                                }
+                            }
+                        } else {
+                            for img in &mut s.kitty_images {
+                                if pane_id != 0 && img.pane_id != pane_id {
+                                    continue;
+                                }
+                                let before = img.placements.len();
+                                img.placements.retain(|p| p.placement_id != 0);
+                                if img.placements.len() != before {
+                                    deletes.push((
+                                        img.outer_id,
+                                        None,
+                                        free_data && img.placements.is_empty(),
+                                    ));
+                                }
+                            }
+                        }
+                        if free_data {
+                            s.kitty_images.retain(|img| !img.placements.is_empty());
+                        }
+                    }
+                    "y" | "Y" => {
+                        let row = params
+                            .get("y")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1)
+                            .saturating_sub(1) as i32;
+                        for img in &mut s.kitty_images {
                             let before = img.placements.len();
-                            img.placements.retain(|p| p.placement_id != placement_id);
+                            img.placements.retain(|p| {
+                                !(row >= p.y && row < p.y.saturating_add(p.rows.max(1) as i32))
+                            });
                             if img.placements.len() != before {
-                                deletes.push((img.outer_id, free_data && img.placements.is_empty()));
+                                deletes.push((
+                                    img.outer_id,
+                                    None,
+                                    free_data && img.placements.is_empty(),
+                                ));
+                            }
+                        }
+                        if free_data {
+                            s.kitty_images.retain(|img| !img.placements.is_empty());
+                        }
+                    }
+                    "x" | "X" => {
+                        let col = params
+                            .get("x")
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1)
+                            .saturating_sub(1);
+                        for img in &mut s.kitty_images {
+                            let before = img.placements.len();
+                            img.placements.retain(|p| {
+                                !(col >= p.x && col < p.x.saturating_add(p.cols.max(1)))
+                            });
+                            if img.placements.len() != before {
+                                deletes.push((
+                                    img.outer_id,
+                                    None,
+                                    free_data && img.placements.is_empty(),
+                                ));
                             }
                         }
                         if free_data {
@@ -1879,14 +2245,14 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         for img in &mut s.kitty_images {
                             if pane_id == 0 || img.pane_id == pane_id {
                                 img.placements.clear();
-                                deletes.push((img.outer_id, false));
+                                deletes.push((img.outer_id, None, false));
                             }
                         }
                     }
                     _ => {
                         s.kitty_images.retain(|img| {
                             if pane_id == 0 || img.pane_id == pane_id {
-                                deletes.push((img.outer_id, true));
+                                deletes.push((img.outer_id, None, true));
                                 false
                             } else {
                                 true
@@ -1894,8 +2260,8 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         });
                     }
                 });
-                for (outer_id, free) in deletes {
-                    emit_kitty_delete(self.sctx, outer_id, free);
+                for (outer_id, pid, free) in deletes {
+                    emit_kitty_delete(self.sctx, outer_id, pid, free);
                 }
             }
             _ => {}
@@ -2767,5 +3133,116 @@ mod print_run_tests {
                 "{frame:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod kitty_helper_tests {
+    use super::{
+        kitty_image_pixel_size, kitty_placement_cells, parse_png_dimensions_from_b64,
+        split_kitty_params,
+    };
+    use std::collections::BTreeMap;
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn parse_png_dimensions_handles_valid_whitespace_and_invalid_inputs() {
+        // 800x600 PNG IHDR header (24 bytes) base64-encoded.
+        assert_eq!(
+            parse_png_dimensions_from_b64(b"iVBORw0KGgoAAAANSUhEUgAAAyAAAAJY"),
+            Some((800, 600))
+        );
+        // Whitespace inside base64 is ignored.
+        assert_eq!(
+            parse_png_dimensions_from_b64(b"iVBORw0KGgoA\nAAANSUhEUgAA\r\nAyAAAAJY"),
+            Some((800, 600))
+        );
+        // Truncated or non-PNG inputs return None.
+        assert_eq!(parse_png_dimensions_from_b64(b"iVBORw0KGgo="), None);
+        assert_eq!(
+            parse_png_dimensions_from_b64(b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            None
+        );
+        // Invalid base64 byte returns None.
+        assert_eq!(
+            parse_png_dimensions_from_b64(b"iVBORw0KGgo!AAANSUhEUgAAAyAAAAJY"),
+            None
+        );
+    }
+
+    #[test]
+    fn kitty_image_pixel_size_prefers_png_header_and_falls_back_to_s_v() {
+        let png_params = map(&[("f", "100")]);
+        assert_eq!(
+            kitty_image_pixel_size(&png_params, b"iVBORw0KGgoAAAANSUhEUgAAAyAAAAJY"),
+            Some((800, 600))
+        );
+        let raw_params = map(&[("f", "32"), ("s", "120"), ("v", "64")]);
+        assert_eq!(kitty_image_pixel_size(&raw_params, b"AAAA"), Some((120, 64)));
+        let missing = map(&[("f", "32")]);
+        assert_eq!(kitty_image_pixel_size(&missing, b"AAAA"), None);
+    }
+
+    #[test]
+    fn kitty_placement_cells_computes_all_scaling_modes() {
+        let tx = map(&[("f", "100")]);
+        // Both c and r explicit -> use directly.
+        assert_eq!(
+            kitty_placement_cells(Some((800, 600)), &tx, &map(&[("c", "10"), ("r", "5")]), 8, 16),
+            (10, 5)
+        );
+        // c only -> aspect-ratio rows: 60*8 = 480px wide -> 360px tall -> ceil(360/16) = 23 rows.
+        assert_eq!(
+            kitty_placement_cells(Some((800, 600)), &tx, &map(&[("c", "60")]), 8, 16),
+            (60, 23)
+        );
+        // c=20 -> 160px wide -> 120px tall -> ceil(120/16) = 8 rows.
+        assert_eq!(
+            kitty_placement_cells(Some((800, 600)), &tx, &map(&[("c", "20")]), 8, 16),
+            (20, 8)
+        );
+        // r only -> aspect-ratio cols: 4*16 = 64px tall -> 85px wide -> ceil(85/8) = 11 cols.
+        assert_eq!(
+            kitty_placement_cells(Some((800, 600)), &tx, &map(&[("r", "4")]), 8, 16),
+            (11, 4)
+        );
+        // Neither c nor r -> native pixel size: 64x48 at 8x16 -> 8x3 cells.
+        assert_eq!(
+            kitty_placement_cells(Some((64, 48)), &tx, &map(&[]), 8, 16),
+            (8, 3)
+        );
+        // Source rect w/h overrides aspect ratio: 400x400 crop at c=20 -> 160x160 -> 10 rows.
+        assert_eq!(
+            kitty_placement_cells(
+                Some((800, 600)),
+                &tx,
+                &map(&[("c", "20"), ("w", "400"), ("h", "400")]),
+                8,
+                16,
+            ),
+            (20, 10)
+        );
+    }
+
+    #[test]
+    fn split_kitty_params_strips_image_number_and_control_keys() {
+        let params = map(&[
+            ("a", "T"),
+            ("i", "1"),
+            ("I", "5"),
+            ("m", "0"),
+            ("q", "1"),
+            ("f", "100"),
+            ("c", "60"),
+        ]);
+        let (tx, pl) = split_kitty_params(&params);
+        assert_eq!(tx, map(&[("f", "100")]));
+        assert_eq!(pl, map(&[("c", "60")]));
     }
 }

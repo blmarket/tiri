@@ -347,7 +347,7 @@ pub(super) fn draw_images(
     let Some(client) = dctx.scene.c.upgrade() else {
         return;
     };
-    let (_sx, _sy, xoff, yoff) = wp_owner.geometry();
+    let (pane_sx, pane_sy, xoff, yoff) = wp_owner.geometry();
     let (sixel, kitty) = {
         let pane = wp_owner.borrow();
         if !pane.modes.is_empty() {
@@ -369,6 +369,9 @@ pub(super) fn draw_images(
         0
     };
     for img in sixel {
+        if img.x >= pane_sx || img.y >= pane_sy {
+            continue;
+        }
         let sx = xoff + img.x as i32 - ox;
         let sy = yoff + img.y as i32 - oy + y_base;
         if sx >= 0 && sy >= 0 {
@@ -381,16 +384,36 @@ pub(super) fn draw_images(
         }
     }
     for img in kitty {
+        let has_visible = img.placements.iter().any(|p| {
+            p.x < pane_sx
+                && p.y < pane_sy as i32
+                && p.y.saturating_add(p.rows.max(1) as i32) > 0
+        });
+        if !has_visible {
+            continue;
+        }
         for chunk in img.format_transmit_chunks() {
             crate::tty::tty_emit_image(&client, crate::tty::ImageProtocol::Kitty, None, &chunk);
         }
         for p in &img.placements {
+            if p.x >= pane_sx
+                || p.y >= pane_sy as i32
+                || p.y.saturating_add(p.rows.max(1) as i32) <= 0
+            {
+                continue;
+            }
+            let clip_top = (-p.y).max(0) as u32;
+            let emit_y = p.y.max(0) as u32;
+            let visible_rows = p
+                .rows
+                .saturating_sub(clip_top)
+                .min(pane_sy.saturating_sub(emit_y));
             let sx = xoff + p.x as i32 - ox;
-            let sy = yoff + p.y as i32 - oy + y_base;
+            let sy = yoff + emit_y as i32 - oy + y_base;
             if sx < 0 || sy < 0 {
                 continue;
             }
-            let seq = p.format_seq(img.outer_id);
+            let seq = p.format_seq_clipped(img.outer_id, img.pixel_size, clip_top, visible_rows);
             crate::tty::tty_emit_image(
                 &client,
                 crate::tty::ImageProtocol::Kitty,

@@ -1717,12 +1717,22 @@ pub fn screen_write_linefeed(
     }
     let (screen_rupper, screen_rlower) =
         (ctx.with_screen(|s| s.rupper), ctx.with_screen(|s| s.rlower));
-    ctx.with_screen_mut(|s| {
+    let evicted = ctx.with_screen_mut(|s| {
         grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg);
-        s.scroll_images_up(screen_rupper, screen_rlower, 1);
+        s.scroll_images_up(screen_rupper, screen_rlower, 1)
     });
     screen_write_collect_scroll(ctx, bg);
     ctx.scrolled = ctx.scrolled.wrapping_add(1);
+    for (outer_id, free) in evicted {
+        let mode = if free { 'I' } else { 'i' };
+        let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
 }
 pub fn screen_write_scrollup(ctx: &mut screen_write_ctx, mut lines: u_int, mut bg: u_int) {
     let mut i: u_int = 0;
@@ -1737,17 +1747,29 @@ pub fn screen_write_scrollup(ctx: &mut screen_write_ctx, mut lines: u_int, mut b
         ctx.bg = bg;
     }
     i = 0 as u_int;
+    let mut evicted_all = Vec::new();
     while i < lines {
         let (screen_rupper, screen_rlower) =
             (ctx.with_screen(|s| s.rupper), ctx.with_screen(|s| s.rlower));
-        ctx.with_screen_mut(|s| {
+        let evicted = ctx.with_screen_mut(|s| {
             grid_view_scroll_region_up(s.grid_mut(), screen_rupper, screen_rlower, bg);
-            s.scroll_images_up(screen_rupper, screen_rlower, 1);
+            s.scroll_images_up(screen_rupper, screen_rlower, 1)
         });
+        evicted_all.extend(evicted);
         screen_write_collect_scroll(ctx, bg);
         i = i.wrapping_add(1);
     }
     ctx.scrolled = ctx.scrolled.wrapping_add(lines);
+    for (outer_id, free) in evicted_all {
+        let mode = if free { 'I' } else { 'i' };
+        let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
 }
 pub fn screen_write_scrolldown(ctx: &mut screen_write_ctx, mut lines: u_int, mut bg: u_int) {
     let write_pane_owner = ctx.wp.upgrade();
@@ -1769,13 +1791,26 @@ pub fn screen_write_scrolldown(ctx: &mut screen_write_ctx, mut lines: u_int, mut
         lines = ctx.with_screen(|s| s.rlower.wrapping_sub(s.rupper).wrapping_add(1 as u_int));
     }
     i = 0 as u_int;
+    let mut evicted_all = Vec::new();
     while i < lines {
         let (screen_rupper, screen_rlower) =
             (ctx.with_screen(|s| s.rupper), ctx.with_screen(|s| s.rlower));
-        ctx.with_screen_mut(|s| {
-            grid_view_scroll_region_down(s.grid_mut(), screen_rupper, screen_rlower, bg)
+        let evicted = ctx.with_screen_mut(|s| {
+            grid_view_scroll_region_down(s.grid_mut(), screen_rupper, screen_rlower, bg);
+            s.scroll_images_down(screen_rupper, screen_rlower, 1)
         });
+        evicted_all.extend(evicted);
         i = i.wrapping_add(1);
+    }
+    for (outer_id, free) in evicted_all {
+        let mode = if free { 'I' } else { 'i' };
+        let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
     }
     screen_write_collect_flush(ctx, 0 as ::core::ffi::c_int, "screen_write_scrolldown");
     ttyctx.data = tty_command_data::Count(lines);
@@ -1812,6 +1847,18 @@ pub fn screen_write_clearendofscreen(ctx: &mut screen_write_ctx, mut bg: u_int) 
         1 as ::core::ffi::c_int,
     );
     ttyctx.bg = bg;
+    let (ed0_cx, ed0_cy) = ctx.with_screen(|s| (s.cx, s.cy));
+    let evicted = ctx.with_screen_mut(|s| s.clear_images_from(ed0_cx, ed0_cy));
+    for (outer_id, free) in evicted {
+        let mode = if free { 'I' } else { 'i' };
+        let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
     if ctx.with_screen(|s| s.cx) == 0 as u_int
         && ctx.with_screen(|s| s.cy) == 0 as u_int
         && ctx.with_screen(|s| s.grid().flags) & GRID_HISTORY != 0
@@ -1937,6 +1984,18 @@ pub fn screen_write_clearstartofscreen(ctx: &mut screen_write_ctx, mut bg: u_int
         1 as ::core::ffi::c_int,
     );
     ttyctx.bg = bg;
+    let (ed1_cx, ed1_cy) = ctx.with_screen(|s| (s.cx, s.cy));
+    let evicted = ctx.with_screen_mut(|s| s.clear_images_to(ed1_cx, ed1_cy));
+    for (outer_id, free) in evicted {
+        let mode = if free { 'I' } else { 'i' };
+        let seq = format!("\x1B_Ga=d,d={mode},i={outer_id},q=2\x1B\\");
+        screen_write_image(
+            ctx,
+            crate::tty::ImageProtocol::Kitty,
+            None,
+            seq.as_bytes(),
+        );
+    }
     if ctx.with_screen(|s| s.cy) > 0 as u_int {
         let screen_cy = ctx.with_screen(|s| s.cy);
         ctx.with_screen_mut(|s| {
@@ -3288,6 +3347,7 @@ pub fn screen_write_image(
     pos: Option<(u_int, u_int)>,
     data: &[u8],
 ) {
+    screen_write_collect_flush(ctx, 0 as ::core::ffi::c_int, "screen_write_image");
     let mut ttyctx = tty_ctx::default();
     screen_write_initctx(
         ctx,
@@ -3380,16 +3440,37 @@ pub fn screen_write_alternateoff(
         s.kitty_pending = None;
         s.kitty_images.clone()
     });
+    let (pane_sx, pane_sy) = ctx.with_screen(|s| (s.grid().sx, s.grid().sy));
     for img in &restored_kitty {
+        let has_visible = img.placements.iter().any(|p| {
+            p.x < pane_sx
+                && p.y < pane_sy as i32
+                && p.y.saturating_add(p.rows.max(1) as i32) > 0
+        });
+        if !has_visible {
+            continue;
+        }
         for chunk in img.format_transmit_chunks() {
             screen_write_image(ctx, crate::tty::ImageProtocol::Kitty, None, &chunk);
         }
         for p in &img.placements {
-            let seq = p.format_seq(img.outer_id);
+            if p.x >= pane_sx
+                || p.y >= pane_sy as i32
+                || p.y.saturating_add(p.rows.max(1) as i32) <= 0
+            {
+                continue;
+            }
+            let clip_top = (-p.y).max(0) as u32;
+            let emit_y = p.y.max(0) as u32;
+            let visible_rows = p
+                .rows
+                .saturating_sub(clip_top)
+                .min(pane_sy.saturating_sub(emit_y));
+            let seq = p.format_seq_clipped(img.outer_id, img.pixel_size, clip_top, visible_rows);
             screen_write_image(
                 ctx,
                 crate::tty::ImageProtocol::Kitty,
-                Some((p.x, p.y)),
+                Some((p.x, emit_y)),
                 &seq,
             );
         }

@@ -1526,16 +1526,22 @@ fn parse_kitty_tracking_event(bytes: &[u8]) -> Option<(u8, u32)> {
     let kv_str = std::str::from_utf8(kv).ok()?;
     let mut action = None;
     let mut id = None;
+    let mut has_placement = false;
     for pair in kv_str.split(',') {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
                 "a" => action = v.as_bytes().first().copied(),
                 "i" => id = v.parse::<u32>().ok(),
+                "p" if v != "0" => has_placement = true,
                 _ => {}
             }
         }
     }
-    Some((action?, id?))
+    let act = action?;
+    if act == b'd' && has_placement {
+        return None;
+    }
+    Some((act, id?))
 }
 
 pub fn tty_sync_kitty_images(owner: &ClientRef, visible_ids: &std::collections::BTreeSet<u32>) {

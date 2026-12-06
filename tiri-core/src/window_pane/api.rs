@@ -755,10 +755,18 @@ impl WindowPane for Rc<RefCell<window_pane>> {
         if !pane.modes.is_empty() {
             return Vec::new();
         }
+        let pane_sx = pane.sx;
+        let pane_sy = pane.sy;
         pane.base
             .kitty_images
             .iter()
-            .filter(|img| !img.placements.is_empty())
+            .filter(|img| {
+                img.placements.iter().any(|p| {
+                    p.x < pane_sx
+                        && p.y < pane_sy as i32
+                        && p.y.saturating_add(p.rows.max(1) as i32) > 0
+                })
+            })
             .map(|img| img.outer_id)
             .collect()
     }

@@ -21,7 +21,7 @@ pub struct SixelImage {
 pub struct KittyPlacement {
     pub placement_id: u32,
     pub x: u_int,
-    pub y: u_int,
+    pub y: i32,
     pub cols: u_int,
     pub rows: u_int,
     pub params: BTreeMap<String, String>,
@@ -29,16 +29,61 @@ pub struct KittyPlacement {
 
 impl KittyPlacement {
     pub fn format_seq(&self, outer_id: u32) -> Vec<u8> {
-        let mut out = Vec::with_capacity(64);
-        out.extend_from_slice(format!("\x1B_Ga=p,i={outer_id},q=2").as_bytes());
+        self.format_seq_clipped(outer_id, None, 0, self.rows)
+    }
+
+    pub fn format_seq_clipped(
+        &self,
+        outer_id: u32,
+        pixel_size: Option<(u32, u32)>,
+        clip_top_rows: u32,
+        visible_rows: u32,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(96);
+        out.extend_from_slice(format!("\x1B_Ga=p,i={outer_id},q=2,C=1").as_bytes());
+        let clipped = clip_top_rows > 0 || visible_rows < self.rows;
         for (k, v) in &self.params {
-            if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+            if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q" | "C") {
+                continue;
+            }
+            if clipped && matches!(k.as_str(), "r" | "c" | "y" | "h") {
                 continue;
             }
             out.push(b',');
             out.extend_from_slice(k.as_bytes());
             out.push(b'=');
             out.extend_from_slice(v.as_bytes());
+        }
+        if clipped {
+            let eff_rows = visible_rows.max(1);
+            out.extend_from_slice(format!(",c={},r={eff_rows}", self.cols.max(1)).as_bytes());
+            if let Some((_img_w, img_h)) = pixel_size {
+                if img_h > 0 && self.rows > 0 {
+                    let orig_y = self
+                        .params
+                        .get("y")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0)
+                        .min(img_h);
+                    let orig_h = self
+                        .params
+                        .get("h")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|&v| v > 0)
+                        .unwrap_or(img_h.saturating_sub(orig_y))
+                        .min(img_h.saturating_sub(orig_y));
+                    if orig_h > 0 {
+                        let y_off = ((u64::from(orig_h) * u64::from(clip_top_rows))
+                            / u64::from(self.rows)) as u32;
+                        let new_y = orig_y.saturating_add(y_off).min(img_h.saturating_sub(1));
+                        let new_h = ((u64::from(orig_h) * u64::from(eff_rows))
+                            / u64::from(self.rows))
+                        .max(1) as u32;
+                        let new_h = new_h.min(img_h.saturating_sub(new_y)).max(1);
+                        out.extend_from_slice(format!(",y={new_y},h={new_h}").as_bytes());
+                    }
+                }
+            }
         }
         out.extend_from_slice(b"\x1B\\");
         out
@@ -49,6 +94,7 @@ impl KittyPlacement {
 pub struct KittyImage {
     pub pane_id: u32,
     pub outer_id: u32,
+    pub pixel_size: Option<(u32, u32)>,
     pub transmit_params: BTreeMap<String, String>,
     pub payload: Vec<u8>,
     pub placements: Vec<KittyPlacement>,
@@ -60,7 +106,7 @@ impl KittyImage {
         let mut header = Vec::with_capacity(64);
         header.extend_from_slice(format!("\x1B_Ga=t,i={},q=2", self.outer_id).as_bytes());
         for (k, v) in &self.transmit_params {
-            if matches!(k.as_str(), "a" | "i" | "m" | "q") {
+            if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q") {
                 continue;
             }
             header.push(b',');
@@ -219,9 +265,15 @@ impl screen {
         self.kitty_images.iter().map(|img| img.outer_id).collect()
     }
 
-    pub fn scroll_images_up(&mut self, rupper: u_int, rlower: u_int, lines: u_int) {
+    pub fn scroll_images_up(
+        &mut self,
+        rupper: u_int,
+        rlower: u_int,
+        lines: u_int,
+    ) -> Vec<(u32, bool)> {
+        let mut evicted = Vec::new();
         if lines == 0 {
-            return;
+            return evicted;
         }
         self.sixel_images.retain_mut(|img| {
             if img.y < rupper || img.y > rlower {
@@ -234,19 +286,121 @@ impl screen {
                 false
             }
         });
-        for img in &mut self.kitty_images {
+        let top = rupper as i32;
+        let bottom = rlower as i32;
+        let delta = lines as i32;
+        self.kitty_images.retain_mut(|img| {
+            let had_placements = !img.placements.is_empty();
             img.placements.retain_mut(|p| {
-                if p.y < rupper || p.y > rlower {
+                let p_bottom = p.y.saturating_add(p.rows.max(1) as i32);
+                if p.y > bottom || p_bottom <= top {
                     return true;
                 }
-                if p.y >= rupper.saturating_add(lines) {
-                    p.y -= lines;
-                    true
-                } else {
-                    false
-                }
+                p.y = p.y.saturating_sub(delta);
+                p.y.saturating_add(p.rows.max(1) as i32) > top
             });
+            if had_placements && img.placements.is_empty() {
+                let free = img.pane_id == 0;
+                evicted.push((img.outer_id, free));
+                !free
+            } else {
+                true
+            }
+        });
+        evicted
+    }
+
+    pub fn scroll_images_down(
+        &mut self,
+        rupper: u_int,
+        rlower: u_int,
+        lines: u_int,
+    ) -> Vec<(u32, bool)> {
+        let mut evicted = Vec::new();
+        if lines == 0 {
+            return evicted;
         }
+        self.sixel_images.retain_mut(|img| {
+            if img.y < rupper || img.y > rlower {
+                return true;
+            }
+            let next_y = img.y.saturating_add(lines);
+            if next_y <= rlower {
+                img.y = next_y;
+                true
+            } else {
+                false
+            }
+        });
+        let top = rupper as i32;
+        let bottom = rlower as i32;
+        let delta = lines as i32;
+        self.kitty_images.retain_mut(|img| {
+            let had_placements = !img.placements.is_empty();
+            img.placements.retain_mut(|p| {
+                let p_bottom = p.y.saturating_add(p.rows.max(1) as i32);
+                if p.y > bottom || p_bottom <= top {
+                    return true;
+                }
+                p.y = p.y.saturating_add(delta);
+                p.y <= bottom
+            });
+            if had_placements && img.placements.is_empty() {
+                let free = img.pane_id == 0;
+                evicted.push((img.outer_id, free));
+                !free
+            } else {
+                true
+            }
+        });
+        evicted
+    }
+
+    pub fn clear_images_from(&mut self, cx: u_int, cy: u_int) -> Vec<(u32, bool)> {
+        let mut evicted = Vec::new();
+        self.sixel_images.retain(|img| {
+            let img_bottom = img.y.saturating_add(img.rows.max(1));
+            !(img_bottom > cy.saturating_add(1) || (img_bottom > cy && (img.y > cy || img.x >= cx)))
+        });
+        let cy_i = cy as i32;
+        self.kitty_images.retain_mut(|img| {
+            let had_placements = !img.placements.is_empty();
+            img.placements.retain(|p| {
+                let p_bottom = p.y.saturating_add(p.rows.max(1) as i32);
+                let intersects = p_bottom > cy_i.saturating_add(1)
+                    || (p_bottom > cy_i
+                        && (p.y > cy_i || p.x.saturating_add(p.cols.max(1)) > cx));
+                !intersects
+            });
+            if had_placements && img.placements.is_empty() {
+                let free = img.pane_id == 0 || (cx == 0 && cy == 0);
+                evicted.push((img.outer_id, free));
+                !free
+            } else {
+                true
+            }
+        });
+        evicted
+    }
+
+    pub fn clear_images_to(&mut self, cx: u_int, cy: u_int) -> Vec<(u32, bool)> {
+        let mut evicted = Vec::new();
+        self.sixel_images
+            .retain(|img| !(img.y < cy || (img.y == cy && img.x <= cx)));
+        let cy_i = cy as i32;
+        self.kitty_images.retain_mut(|img| {
+            let had_placements = !img.placements.is_empty();
+            img.placements
+                .retain(|p| !(p.y < cy_i || (p.y == cy_i && p.x <= cx)));
+            if had_placements && img.placements.is_empty() {
+                let free = img.pane_id == 0;
+                evicted.push((img.outer_id, free));
+                !free
+            } else {
+                true
+            }
+        });
+        evicted
     }
 }
 
@@ -277,3 +431,83 @@ pub const MODE_CRLF: ::core::ffi::c_int = 0x4000 as ::core::ffi::c_int;
 pub const ALL_MODES: ::core::ffi::c_int = 0xffffff as ::core::ffi::c_int;
 pub const CURSOR_MODES: ::core::ffi::c_int =
     MODE_CURSOR | MODE_CURSOR_BLINKING | MODE_CURSOR_VERY_VISIBLE;
+
+#[cfg(test)]
+mod kitty_screen_tests {
+    use super::{KittyImage, KittyPlacement, screen};
+    use std::collections::BTreeMap;
+
+    fn sample_image(pane_id: u32, outer_id: u32, x: u32, y: i32, cols: u32, rows: u32) -> KittyImage {
+        KittyImage {
+            pane_id,
+            outer_id,
+            pixel_size: Some((800, 600)),
+            transmit_params: BTreeMap::from([("f".to_owned(), "100".to_owned())]),
+            payload: b"AAAA".to_vec(),
+            placements: vec![KittyPlacement {
+                placement_id: 0,
+                x,
+                y,
+                cols,
+                rows,
+                params: BTreeMap::from([("c".to_owned(), cols.to_string())]),
+            }],
+        }
+    }
+
+    #[test]
+    fn format_seq_clipped_always_sets_c1_and_crops_top_slice() {
+        let img = sample_image(0, 100, 0, -5, 60, 20);
+        let p = &img.placements[0];
+
+        let unclipped = String::from_utf8(p.format_seq(100)).unwrap();
+        assert!(unclipped.contains("a=p,i=100,q=2,C=1"), "{unclipped}");
+        assert!(unclipped.contains(",c=60"), "{unclipped}");
+
+        let clipped =
+            String::from_utf8(p.format_seq_clipped(100, img.pixel_size, 5, 15)).unwrap();
+        assert!(clipped.contains("a=p,i=100,q=2,C=1"), "{clipped}");
+        assert!(clipped.contains(",c=60,r=15"), "{clipped}");
+        assert!(clipped.contains(",y=150,h=450"), "{clipped}");
+    }
+
+    #[test]
+    fn scroll_images_up_retains_partially_visible_and_evicts_when_bottom_passes_top() {
+        let mut s = screen::empty();
+        s.kitty_images.push(sample_image(0, 100, 0, 0, 60, 10));
+        s.kitty_images.push(sample_image(7, 101, 0, 0, 60, 10));
+
+        // Scroll up 4 lines: 6 rows still visible -> kept at y = -4, nothing evicted.
+        assert!(s.scroll_images_up(0, 23, 4).is_empty());
+        assert_eq!(s.kitty_images[0].placements[0].y, -4);
+        assert_eq!(s.kitty_images[1].placements[0].y, -4);
+
+        // Scroll up 6 more lines: bottom reaches 0 -> both placements evicted.
+        // pane_id == 0 frees data (true); pane_id == 7 keeps image data (false).
+        let evicted = s.scroll_images_up(0, 23, 6);
+        assert_eq!(evicted, vec![(100, true), (101, false)]);
+        assert_eq!(s.kitty_images.len(), 1);
+        assert_eq!(s.kitty_images[0].outer_id, 101);
+        assert!(s.kitty_images[0].placements.is_empty());
+    }
+
+    #[test]
+    fn clear_images_from_and_to_respect_cursor_boundaries() {
+        let mut s = screen::empty();
+        s.kitty_images.push(sample_image(0, 100, 0, 1, 10, 2)); // rows 1..3
+        s.kitty_images.push(sample_image(0, 101, 0, 10, 10, 2)); // rows 10..12
+
+        // ED 0 at row 5 clears only image at row 10.
+        let evicted = s.clear_images_from(0, 5);
+        assert_eq!(evicted, vec![(101, true)]);
+        assert_eq!(s.kitty_images.len(), 1);
+        assert_eq!(s.kitty_images[0].outer_id, 100);
+
+        // Add image at row 10 back; ED 1 at row 5 clears only image at row 1.
+        s.kitty_images.push(sample_image(0, 102, 0, 10, 10, 2));
+        let evicted = s.clear_images_to(0, 5);
+        assert_eq!(evicted, vec![(100, true)]);
+        assert_eq!(s.kitty_images.len(), 1);
+        assert_eq!(s.kitty_images[0].outer_id, 102);
+    }
+}
