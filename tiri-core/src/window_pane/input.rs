@@ -416,6 +416,39 @@ fn parse_png_dimensions_from_b64(payload: &[u8]) -> Option<(u32, u32)> {
     if w > 0 && h > 0 { Some((w, h)) } else { None }
 }
 
+fn resolve_kitty_file_medium(
+    params: &mut std::collections::BTreeMap<String, String>,
+    payload: Vec<u8>,
+) -> Option<Vec<u8>> {
+    let medium = params.get("t").map(String::as_str);
+    if !matches!(medium, Some("f" | "t")) {
+        return Some(payload);
+    }
+    let path_bytes = tiri_vt::base64::decode(&payload)?;
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&path_bytes));
+    let data = std::fs::read(path).ok()?;
+    let offset = params
+        .get("O")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(data.len());
+    let size = params
+        .get("S")
+        .and_then(|v| v.parse::<usize>().ok())
+        .map(|s| s.min(data.len().saturating_sub(offset)))
+        .unwrap_or_else(|| data.len().saturating_sub(offset));
+    let slice = &data[offset..offset + size];
+    if medium == Some("t") && path.to_string_lossy().contains("tty-graphics-protocol") {
+        let _ = std::fs::remove_file(path);
+    }
+    let b64 = tiri_vt::base64::encode(slice);
+    params.insert("t".to_owned(), "d".to_owned());
+    params.remove("S");
+    params.remove("O");
+    Some(b64)
+}
+
 fn kitty_image_pixel_size(
     transmit_params: &std::collections::BTreeMap<String, String>,
     payload: &[u8],
@@ -573,6 +606,118 @@ fn emit_kitty_delete(
         None,
         seq.as_bytes(),
     );
+}
+
+fn parse_kitty_kv_fast(kv: &[u8]) -> (bool, Option<&[u8]>, Option<&[u8]>, bool) {
+    let mut more = false;
+    let mut action = None;
+    let mut id = None;
+    let mut has_m = false;
+    for pair in kv.split(|&b| b == b',').filter(|s| !s.is_empty()) {
+        if let Some(eq) = pair.iter().position(|&b| b == b'=') {
+            let k = &pair[..eq];
+            let v = &pair[eq + 1..];
+            match k {
+                b"m" => {
+                    has_m = true;
+                    more = v == b"1";
+                }
+                b"a" => action = Some(v),
+                b"i" => id = Some(v),
+                _ => {}
+            }
+        }
+    }
+    (more, action, id, has_m)
+}
+
+fn kitty_estimated_b64_bytes(params: &std::collections::BTreeMap<String, String>) -> usize {
+    const MAX_PREALLOC: usize = 32 * 1024 * 1024;
+    let bpp: usize = match params.get("f").map(String::as_str) {
+        None | Some("32") => 4,
+        Some("24") => 3,
+        _ => return 0,
+    };
+    let Some(s) = params.get("s").and_then(|v| v.parse::<usize>().ok()) else {
+        return 0;
+    };
+    let Some(v) = params.get("v").and_then(|v| v.parse::<usize>().ok()) else {
+        return 0;
+    };
+    let raw = s.saturating_mul(v).saturating_mul(bpp);
+    let b64 = raw.div_ceil(3).saturating_mul(4);
+    b64.min(MAX_PREALLOC)
+}
+
+const KITTY_STREAM_CHUNK: usize = 4096;
+const KITTY_STREAM_BATCH: usize = 65536;
+
+fn format_kitty_stream_batch(
+    first_header: Option<(u32, &std::collections::BTreeMap<String, String>)>,
+    payload: &[u8],
+    more: bool,
+) -> Vec<u8> {
+    use std::io::Write as _;
+    let n_chunks = payload.len().div_ceil(KITTY_STREAM_CHUNK).max(1);
+    let last_idx = n_chunks - 1;
+    let mut out = Vec::with_capacity(payload.len() + n_chunks * 16 + 96);
+    if payload.is_empty() {
+        if let Some((outer_id, params)) = first_header {
+            let _ = write!(out, "\x1B_Ga=t,i={outer_id},q=2");
+            for (k, v) in params {
+                if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q") || is_kitty_placement_key(k) {
+                    continue;
+                }
+                out.push(b',');
+                out.extend_from_slice(k.as_bytes());
+                out.push(b'=');
+                out.extend_from_slice(v.as_bytes());
+            }
+            out.extend_from_slice(if more { b",m=1;\x1B\\" } else { b",m=0;\x1B\\" });
+        } else {
+            out.extend_from_slice(if more {
+                b"\x1B_Gq=2,m=1;\x1B\\"
+            } else {
+                b"\x1B_Gq=2,m=0;\x1B\\"
+            });
+        }
+        return out;
+    }
+    for (idx, chunk) in payload.chunks(KITTY_STREAM_CHUNK).enumerate() {
+        let chunk_more = more || idx < last_idx;
+        if idx == 0 {
+            if let Some((outer_id, params)) = first_header {
+                let _ = write!(out, "\x1B_Ga=t,i={outer_id},q=2");
+                for (k, v) in params {
+                    if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q")
+                        || is_kitty_placement_key(k)
+                    {
+                        continue;
+                    }
+                    out.push(b',');
+                    out.extend_from_slice(k.as_bytes());
+                    out.push(b'=');
+                    out.extend_from_slice(v.as_bytes());
+                }
+                out.extend_from_slice(if chunk_more { b",m=1;" } else { b",m=0;" });
+            } else {
+                out.extend_from_slice(if chunk_more {
+                    b"\x1B_Gq=2,m=1;"
+                } else {
+                    b"\x1B_Gq=2,m=0;"
+                });
+            }
+        } else {
+            out.extend_from_slice(if chunk_more {
+                b"\x1B_Gq=2,m=1;"
+            } else {
+                b"\x1B_Gq=2,m=0;"
+            });
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1B\\");
+    }
+    out
 }
 
 pub(super) fn input_parse_pane(
@@ -1754,12 +1899,13 @@ impl VtHost for ScreenVtHost<'_, '_> {
         seq.push(b'q');
         seq.extend_from_slice(data);
         seq.extend_from_slice(b"\x1B\\");
+        let seq = std::rc::Rc::new(seq);
         self.sctx.with_screen_mut(|s| {
             s.sixel_images.push(crate::shared::screen::SixelImage {
                 x: cx,
                 y: cy,
                 rows,
-                seq: seq.clone(),
+                seq: std::rc::Rc::clone(&seq),
             });
         });
         screen_write_image(
@@ -1781,19 +1927,14 @@ impl VtHost for ScreenVtHost<'_, '_> {
             Some(pos) => (&body[..pos], &body[pos + 1..]),
             None => (body, &[][..]),
         };
-        let mut params = std::collections::BTreeMap::new();
-        for pair in std::str::from_utf8(kv_bytes)
-            .unwrap_or("")
-            .split(',')
-            .filter(|s| !s.is_empty())
-        {
-            if let Some((k, v)) = pair.split_once('=') {
-                params.insert(k.to_owned(), v.to_owned());
-            }
-        }
-        if params.get("a").map(String::as_str) == Some("q") {
+
+        // Fast zero-allocation path for chunked transfer continuations (`m=1` / `m=0`).
+        let (fast_more, fast_act, fast_id, fast_has_m) = parse_kitty_kv_fast(kv_bytes);
+        if fast_act == Some(b"q") {
             if pane_client_has_kitty(&self.ictx.wp) {
-                let id = params.get("i").and_then(|v| v.parse::<u32>().ok());
+                let id = fast_id
+                    .and_then(|v| std::str::from_utf8(v).ok())
+                    .and_then(|v| v.parse::<u32>().ok());
                 input_reply(self.ictx, 1, |out| match id {
                     Some(i) if i != 0 => write!(out, "\x1B_Gi={i};OK\x1B\\"),
                     _ => out.write_all(b"\x1B_G;OK\x1B\\"),
@@ -1801,61 +1942,137 @@ impl VtHost for ScreenVtHost<'_, '_> {
             }
             return;
         }
-        // A new explicit action (e.g. a=d, a=p, a=T, a=t) while a chunked
-        // transfer is pending aborts the incomplete pending transfer rather
-        // than being swallowed as its final chunk.
-        let more = params.get("m").map(String::as_str) == Some("1");
+
         let is_continuation = self.sctx.with_screen(|s| {
             let Some(pending) = s.kitty_pending.as_ref() else {
                 return false;
             };
-            let Some(act) = params.get("a").map(String::as_str) else {
+            let Some(act) = fast_act else {
                 return true;
             };
-            if !matches!(act, "t" | "T" | "f") {
+            if !matches!(act, b"t" | b"T" | b"f") {
                 return false;
             }
-            let pending_act = pending.params.get("a").map(String::as_str).unwrap_or("t");
+            let pending_act = pending
+                .params
+                .get("a")
+                .map(String::as_bytes)
+                .unwrap_or(b"t");
             if act != pending_act {
                 return false;
             }
-            if let Some(id) = params.get("i") {
-                if pending.params.get("i") != Some(id) {
+            if let Some(id) = fast_id {
+                if pending.params.get("i").map(String::as_bytes) != Some(id) {
                     return false;
                 }
             }
-            params.contains_key("m")
+            fast_has_m
         });
-        let (params, payload, x, y) = if more {
-            self.sctx.with_screen_mut(|s| {
-                if is_continuation {
-                    if let Some(pending) = s.kitty_pending.as_mut() {
-                        pending.payload.extend_from_slice(payload_bytes);
-                        return;
-                    }
-                }
-                s.kitty_pending = Some(crate::shared::screen::KittyPending {
-                    params,
-                    payload: payload_bytes.to_vec(),
-                    x: s.cx,
-                    y: s.cy,
-                });
-            });
-            return;
-        } else if is_continuation {
-            if let Some(mut pending) = self.sctx.with_screen_mut(|s| s.kitty_pending.take()) {
+
+        if is_continuation && fast_more {
+            let batch_to_emit = self.sctx.with_screen_mut(|s| {
+                let pending = s.kitty_pending.as_mut()?;
                 pending.payload.extend_from_slice(payload_bytes);
-                (pending.params, pending.payload, pending.x, pending.y)
-            } else {
-                let (cx, cy) = self.sctx.with_screen(|s| (s.cx, s.cy));
-                (params, payload_bytes.to_vec(), cx, cy)
-            }
-        } else {
-            let (cx, cy) = self.sctx.with_screen_mut(|s| {
-                s.kitty_pending = None;
-                (s.cx, s.cy)
+                let act = pending.params.get("a").map(String::as_str).unwrap_or("t");
+                if !matches!(act, "t" | "T")
+                    || matches!(pending.params.get("t").map(String::as_str), Some("f" | "t"))
+                {
+                    return None;
+                }
+                let unflushed = pending.payload.len() - pending.flushed;
+                if unflushed < KITTY_STREAM_BATCH {
+                    return None;
+                }
+                let emit_len = (unflushed / KITTY_STREAM_CHUNK) * KITTY_STREAM_CHUNK;
+                let slice = &pending.payload[pending.flushed..pending.flushed + emit_len];
+                let first_hdr = if pending.outer_id == 0 {
+                    let oid =
+                        NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    pending.outer_id = oid;
+                    Some((oid, &pending.params))
+                } else {
+                    None
+                };
+                let formatted = format_kitty_stream_batch(first_hdr, slice, true);
+                pending.flushed += emit_len;
+                Some(formatted)
             });
-            (params, payload_bytes.to_vec(), cx, cy)
+            if let Some(buf) = batch_to_emit {
+                screen_write_image(self.sctx, crate::tty::ImageProtocol::Kitty, None, &buf);
+            }
+            return;
+        }
+
+        let (mut params, payload, x, y, streamed_outer_id) = if is_continuation {
+            let pending = self
+                .sctx
+                .with_screen_mut(|s| s.kitty_pending.take())
+                .expect("checked pending");
+            let mut payload = pending.payload;
+            payload.extend_from_slice(payload_bytes);
+            let streamed = if pending.outer_id != 0 {
+                let tail = &payload[pending.flushed..];
+                let buf = format_kitty_stream_batch(None, tail, false);
+                screen_write_image(self.sctx, crate::tty::ImageProtocol::Kitty, None, &buf);
+                Some(pending.outer_id)
+            } else {
+                None
+            };
+            (pending.params, payload, pending.x, pending.y, streamed)
+        } else {
+            let mut params = std::collections::BTreeMap::new();
+            for pair in std::str::from_utf8(kv_bytes)
+                .unwrap_or("")
+                .split(',')
+                .filter(|s| !s.is_empty())
+            {
+                if let Some((k, v)) = pair.split_once('=') {
+                    params.insert(k.to_owned(), v.to_owned());
+                }
+            }
+            let aborted_oid = self.sctx.with_screen_mut(|s| {
+                s.kitty_pending
+                    .take()
+                    .map(|p| p.outer_id)
+                    .filter(|&id| id != 0)
+            });
+            if let Some(old_oid) = aborted_oid {
+                emit_kitty_delete(self.sctx, old_oid, None, true);
+            }
+            if fast_more {
+                let est = kitty_estimated_b64_bytes(&params);
+                let mut payload = Vec::with_capacity(est.max(payload_bytes.len()));
+                payload.extend_from_slice(payload_bytes);
+                let mut outer_id = 0;
+                let mut flushed = 0;
+                let act = params.get("a").map(String::as_str).unwrap_or("t");
+                if matches!(act, "t" | "T")
+                    && !matches!(params.get("t").map(String::as_str), Some("f" | "t"))
+                    && payload.len() >= KITTY_STREAM_BATCH
+                {
+                    let emit_len = (payload.len() / KITTY_STREAM_CHUNK) * KITTY_STREAM_CHUNK;
+                    let oid =
+                        NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let buf =
+                        format_kitty_stream_batch(Some((oid, &params)), &payload[..emit_len], true);
+                    screen_write_image(self.sctx, crate::tty::ImageProtocol::Kitty, None, &buf);
+                    outer_id = oid;
+                    flushed = emit_len;
+                }
+                self.sctx.with_screen_mut(|s| {
+                    s.kitty_pending = Some(crate::shared::screen::KittyPending {
+                        outer_id,
+                        flushed,
+                        params,
+                        payload,
+                        x: s.cx,
+                        y: s.cy,
+                    });
+                });
+                return;
+            }
+            let (cx, cy) = self.sctx.with_screen(|s| (s.cx, s.cy));
+            (params, payload_bytes.to_vec(), cx, cy, None)
         };
 
         let action = params.get("a").map(String::as_str).unwrap_or("t");
@@ -1874,8 +2091,12 @@ impl VtHost for ScreenVtHost<'_, '_> {
         match action {
             "t" | "T" => {
                 let placed = action == "T";
-                let outer_id =
-                    NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(payload) = resolve_kitty_file_medium(&mut params, payload) else {
+                    return;
+                };
+                let outer_id = streamed_outer_id.unwrap_or_else(|| {
+                    NEXT_KITTY_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                });
                 let (transmit_params, placement_params) = split_kitty_params(&params);
                 let pixel_size = kitty_image_pixel_size(&transmit_params, &payload);
                 let move_cursor =
@@ -1899,18 +2120,28 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 } else {
                     None
                 };
-                let mut img = crate::shared::screen::KittyImage {
+                let mut placement_ids = std::collections::HashSet::new();
+                let mut placements = Vec::new();
+                if let Some(ref p) = placement {
+                    if p.placement_id != 0 {
+                        placement_ids.insert(p.placement_id);
+                    }
+                    placements.push(p.clone());
+                }
+                let img = crate::shared::screen::KittyImage {
                     pane_id,
                     outer_id,
                     pixel_size,
                     transmit_params,
-                    payload,
-                    placements: Vec::new(),
+                    payload: std::rc::Rc::new(payload),
+                    placements,
+                    placement_ids,
                 };
-                if let Some(ref p) = placement {
-                    img.placements.push(p.clone());
-                }
-                let transmit_chunks = img.format_transmit_chunks();
+                let transmit_stream = if streamed_outer_id.is_none() {
+                    Some(img.format_transmit_stream())
+                } else {
+                    None
+                };
 
                 let mut replaced_outer_ids = Vec::new();
                 self.sctx.with_screen_mut(|s| {
@@ -1929,12 +2160,12 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 for old_id in replaced_outer_ids {
                     emit_kitty_delete(self.sctx, old_id, None, true);
                 }
-                for chunk in &transmit_chunks {
+                if let Some(stream) = transmit_stream {
                     screen_write_image(
                         self.sctx,
                         crate::tty::ImageProtocol::Kitty,
                         None,
-                        chunk,
+                        &stream,
                     );
                 }
                 if let Some(p) = placement {
@@ -1962,11 +2193,13 @@ impl VtHost for ScreenVtHost<'_, '_> {
                             .rows
                             .saturating_sub(clip_top)
                             .min(pane_sy.saturating_sub(emit_y));
+                        let visible_cols = cur.cols.min(pane_sx.saturating_sub(cur.x));
                         let seq = cur.format_seq_clipped(
                             outer_id,
                             pixel_size,
                             clip_top,
                             visible_rows,
+                            visible_cols,
                         );
                         Some((cur.x, emit_y, seq))
                     });
@@ -1989,6 +2222,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                 let (_transmit_unused, placement_params) = split_kitty_params(&params);
                 let move_cursor = placement_params.get("C").map(String::as_str) != Some("1");
                 let result = self.sctx.with_screen_mut(|s| {
+                    let (pane_sx, pane_sy) = (s.grid().sx, s.grid().sy);
                     let img = s
                         .kitty_images
                         .iter_mut()
@@ -2008,45 +2242,79 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         rows,
                         params: placement_params,
                     };
-                    if placement_id != 0 {
+                    if placement_id != 0 && !img.placement_ids.insert(placement_id) {
                         img.placements.retain(|p| p.placement_id != placement_id);
                     }
-                    img.placements.push(placement.clone());
-                    Some((img.outer_id, img.pixel_size, placement))
-                });
-                if let Some((outer_id, pixel_size, p)) = result {
-                    if move_cursor {
-                        let bg = self.ictx.cell.cell.bg as u_int;
-                        advance_cursor_for_kitty_placement(self.sctx, bg, p.x, p.cols, p.rows);
-                    }
-                    let emit = self.sctx.with_screen(|s| {
-                        let pane_sx = s.grid().sx;
-                        let pane_sy = s.grid().sy;
-                        let cur = s
-                            .kitty_images
-                            .iter()
-                            .find(|img| img.outer_id == outer_id)
-                            .and_then(|img| img.placements.last())?;
-                        if cur.x >= pane_sx
-                            || cur.y >= pane_sy as i32
-                            || cur.y.saturating_add(cur.rows.max(1) as i32) <= 0
+                    let outer_id = img.outer_id;
+                    let pixel_size = img.pixel_size;
+                    let emit = if !move_cursor {
+                        if placement.x < pane_sx
+                            && placement.y < pane_sy as i32
+                            && placement.y.saturating_add(placement.rows.max(1) as i32) > 0
                         {
-                            return None;
+                            let clip_top = (-placement.y).max(0) as u32;
+                            let emit_y = placement.y.max(0) as u32;
+                            let visible_rows = placement
+                                .rows
+                                .saturating_sub(clip_top)
+                                .min(pane_sy.saturating_sub(emit_y));
+                            let visible_cols =
+                                placement.cols.min(pane_sx.saturating_sub(placement.x));
+                            let seq = placement.format_seq_clipped(
+                                outer_id,
+                                pixel_size,
+                                clip_top,
+                                visible_rows,
+                                visible_cols,
+                            );
+                            Some((placement.x, emit_y, seq))
+                        } else {
+                            None
                         }
-                        let clip_top = (-cur.y).max(0) as u32;
-                        let emit_y = cur.y.max(0) as u32;
-                        let visible_rows = cur
-                            .rows
-                            .saturating_sub(clip_top)
-                            .min(pane_sy.saturating_sub(emit_y));
-                        let seq = cur.format_seq_clipped(
-                            outer_id,
-                            pixel_size,
-                            clip_top,
-                            visible_rows,
-                        );
-                        Some((cur.x, emit_y, seq))
-                    });
+                    } else {
+                        None
+                    };
+                    let p_coords = (placement.x, placement.cols, placement.rows);
+                    img.placements.push(placement);
+                    Some((outer_id, pixel_size, p_coords, emit))
+                });
+                if let Some((outer_id, pixel_size, (px, pcols, prows), precomputed_emit)) = result {
+                    let emit = if move_cursor {
+                        let bg = self.ictx.cell.cell.bg as u_int;
+                        advance_cursor_for_kitty_placement(self.sctx, bg, px, pcols, prows);
+                        self.sctx.with_screen(|s| {
+                            let pane_sx = s.grid().sx;
+                            let pane_sy = s.grid().sy;
+                            let cur = s
+                                .kitty_images
+                                .iter()
+                                .find(|img| img.outer_id == outer_id)
+                                .and_then(|img| img.placements.last())?;
+                            if cur.x >= pane_sx
+                                || cur.y >= pane_sy as i32
+                                || cur.y.saturating_add(cur.rows.max(1) as i32) <= 0
+                            {
+                                return None;
+                            }
+                            let clip_top = (-cur.y).max(0) as u32;
+                            let emit_y = cur.y.max(0) as u32;
+                            let visible_rows = cur
+                                .rows
+                                .saturating_sub(clip_top)
+                                .min(pane_sy.saturating_sub(emit_y));
+                            let visible_cols = cur.cols.min(pane_sx.saturating_sub(cur.x));
+                            let seq = cur.format_seq_clipped(
+                                outer_id,
+                                pixel_size,
+                                clip_top,
+                                visible_rows,
+                                visible_cols,
+                            );
+                            Some((cur.x, emit_y, seq))
+                        })
+                    } else {
+                        precomputed_emit
+                    };
                     if let Some((emit_x, emit_y, seq)) = emit {
                         screen_write_image(
                             self.sctx,
@@ -2079,6 +2347,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                                         }
                                     } else {
                                         img.placements.clear();
+                                        img.placement_ids.clear();
                                         deletes.push((img.outer_id, None, false));
                                     }
                                 }
@@ -2245,6 +2514,7 @@ impl VtHost for ScreenVtHost<'_, '_> {
                         for img in &mut s.kitty_images {
                             if pane_id == 0 || img.pane_id == pane_id {
                                 img.placements.clear();
+                                img.placement_ids.clear();
                                 deletes.push((img.outer_id, None, false));
                             }
                         }

@@ -392,8 +392,17 @@ pub(super) fn draw_images(
         if !has_visible {
             continue;
         }
-        for chunk in img.format_transmit_chunks() {
-            crate::tty::tty_emit_image(&client, crate::tty::ImageProtocol::Kitty, None, &chunk);
+        if crate::tty::tty_has_placed_kitty(&client, img.outer_id) {
+            let del = format!("\x1B_Ga=d,d=i,i={},q=2\x1B\\", img.outer_id);
+            crate::tty::tty_emit_image(
+                &client,
+                crate::tty::ImageProtocol::Kitty,
+                None,
+                del.as_bytes(),
+            );
+        } else {
+            let stream = img.format_transmit_stream();
+            crate::tty::tty_emit_image(&client, crate::tty::ImageProtocol::Kitty, None, &stream);
         }
         for p in &img.placements {
             if p.x >= pane_sx
@@ -408,12 +417,19 @@ pub(super) fn draw_images(
                 .rows
                 .saturating_sub(clip_top)
                 .min(pane_sy.saturating_sub(emit_y));
+            let visible_cols = p.cols.min(pane_sx.saturating_sub(p.x));
             let sx = xoff + p.x as i32 - ox;
             let sy = yoff + emit_y as i32 - oy + y_base;
             if sx < 0 || sy < 0 {
                 continue;
             }
-            let seq = p.format_seq_clipped(img.outer_id, img.pixel_size, clip_top, visible_rows);
+            let seq = p.format_seq_clipped(
+                img.outer_id,
+                img.pixel_size,
+                clip_top,
+                visible_rows,
+                visible_cols,
+            );
             crate::tty::tty_emit_image(
                 &client,
                 crate::tty::ImageProtocol::Kitty,

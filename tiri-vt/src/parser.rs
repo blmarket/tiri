@@ -8,6 +8,7 @@ pub const INPUT_END_BEL: InputEndType = 1;
 
 pub const INPUT_BUF_DEFAULT_SIZE: i32 = 1048576;
 const INPUT_BUF_START: usize = 32;
+const INPUT_BUF_KEEP: usize = 16384;
 const INPUT_DISCARD: i32 = 0x1;
 const INPUT_LAST: i32 = 0x2;
 
@@ -323,6 +324,8 @@ pub struct Parser {
     state: &'static InputState,
     flags: i32,
     since_ground: Vec<u8>,
+    ground_timer_wanted: bool,
+    ground_timer_armed: bool,
 }
 
 impl Default for Parser {
@@ -348,6 +351,8 @@ impl Parser {
             state: &INPUT_STATE_GROUND,
             flags: 0,
             since_ground: Vec::new(),
+            ground_timer_wanted: false,
+            ground_timer_armed: false,
         }
     }
 
@@ -371,6 +376,8 @@ impl Parser {
         self.clear_buffers();
         self.state = &INPUT_STATE_GROUND;
         self.flags = 0;
+        self.ground_timer_wanted = false;
+        self.ground_timer_armed = false;
     }
 
     fn shrink_buffer(&mut self) {
@@ -397,22 +404,70 @@ impl Parser {
         self.flags &= !INPUT_DISCARD;
     }
 
+    fn append_input_slice(&mut self, bytes: &[u8]) {
+        if self.flags & INPUT_DISCARD != 0 || bytes.is_empty() {
+            return;
+        }
+        let new_len = self.input_len.saturating_add(bytes.len());
+        let mut available = self.input_buf.len();
+        while new_len >= available {
+            available = available.wrapping_mul(2);
+            if available > self.buffer_size {
+                self.flags |= INPUT_DISCARD;
+                return;
+            }
+        }
+        if available != self.input_buf.len() {
+            self.input_buf.resize(available, 0);
+        }
+        self.input_buf[self.input_len..new_len].copy_from_slice(bytes);
+        self.input_len = new_len;
+        self.input_buf[self.input_len] = 0;
+    }
+
     pub fn parse(&mut self, host: &mut dyn VtHost, buf: &[u8]) {
         let mut state: Option<&'static InputState> = None;
         let mut transition: Option<&'static InputTransition> = None;
+        let mut seq_buf_start: Option<usize> = if std::ptr::eq(self.state, &INPUT_STATE_GROUND) {
+            None
+        } else {
+            Some(0)
+        };
         let mut index = 0;
         while let Some(&byte) = buf.get(index) {
-            index += 1;
-            if std::ptr::eq(self.state, &INPUT_STATE_GROUND) && (0x20..0x7f).contains(&byte) {
-                let printed = host.print_ascii_run(&buf[index - 1..]);
-                if printed != 0 {
-                    let last = buf[index - 1 + printed - 1];
-                    self.flags |= INPUT_LAST;
-                    self.ch = last as i32;
-                    index += printed - 1;
+            if std::ptr::eq(self.state, &INPUT_STATE_GROUND) {
+                if (0x20..0x7f).contains(&byte) {
+                    let printed = host.print_ascii_run(&buf[index..]);
+                    if printed != 0 {
+                        let last = buf[index + printed - 1];
+                        self.flags |= INPUT_LAST;
+                        self.ch = last as i32;
+                        index += printed;
+                        continue;
+                    }
+                }
+            } else if std::ptr::eq(self.state, &INPUT_STATE_APC_STRING)
+                || std::ptr::eq(self.state, &INPUT_STATE_OSC_STRING)
+                || std::ptr::eq(self.state, &INPUT_STATE_RENAME_STRING)
+            {
+                let run = non_ctrl_run_len(&buf[index..]);
+                if run != 0 {
+                    self.append_input_slice(&buf[index..index + run]);
+                    self.ch = buf[index + run - 1] as i32;
+                    index += run;
+                    continue;
+                }
+            } else if std::ptr::eq(self.state, &INPUT_STATE_DCS_HANDLER) {
+                let run = non_esc_run_len(&buf[index..]);
+                if run != 0 {
+                    self.append_input_slice(&buf[index..index + run]);
+                    self.ch = buf[index + run - 1] as i32;
+                    index += run;
                     continue;
                 }
             }
+            let byte_idx = index;
+            index += 1;
             self.ch = byte as i32;
             if !state.is_some_and(|s| std::ptr::eq(self.state, s))
                 || !transition.is_some_and(|itr| self.ch >= itr.first && self.ch <= itr.last)
@@ -426,9 +481,11 @@ impl Parser {
             }
             let itr = transition.expect("no transition from state");
             state = Some(self.state);
-            if !itr
-                .handler
-                .is_some_and(|handler| std::ptr::fn_addr_eq(handler, input_print as HandlerCb))
+            let was_ground = std::ptr::eq(self.state, &INPUT_STATE_GROUND);
+            if was_ground
+                && !itr
+                    .handler
+                    .is_some_and(|handler| std::ptr::fn_addr_eq(handler, input_print as HandlerCb))
             {
                 host.collect_end();
             }
@@ -440,9 +497,25 @@ impl Parser {
             if let Some(next_state) = itr.state {
                 self.set_state(host, next_state);
             }
-            if !std::ptr::eq(self.state, &INPUT_STATE_GROUND) {
-                self.since_ground.push(self.ch as u8);
+            let is_ground = std::ptr::eq(self.state, &INPUT_STATE_GROUND);
+            if is_ground {
+                seq_buf_start = None;
+            } else if was_ground {
+                seq_buf_start = Some(byte_idx);
             }
+        }
+        if let Some(start) = seq_buf_start {
+            self.since_ground.extend_from_slice(&buf[start..]);
+        }
+        if std::ptr::eq(self.state, &INPUT_STATE_GROUND) && self.input_buf.len() > INPUT_BUF_KEEP {
+            self.shrink_buffer();
+        }
+        if self.ground_timer_wanted {
+            host.start_ground_timer();
+            self.ground_timer_armed = true;
+        } else if self.ground_timer_armed {
+            host.clear_ground_timer();
+            self.ground_timer_armed = false;
         }
     }
 
@@ -455,6 +528,50 @@ impl Parser {
             enter(self, host);
         }
     }
+}
+
+/// Length of the leading run of bytes `>= 0x20` (non-C0 bytes).
+#[inline]
+fn non_ctrl_run_len(bytes: &[u8]) -> usize {
+    const MASK: u64 = 0xe0e0_e0e0_e0e0_e0e0;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut offset = 0;
+    while offset + 8 <= bytes.len() {
+        let w = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+        let m = w & MASK;
+        let zero = m.wrapping_sub(LO) & !m & HI;
+        if zero != 0 {
+            return offset + (zero.trailing_zeros() / 8) as usize;
+        }
+        offset += 8;
+    }
+    while offset < bytes.len() && bytes[offset] >= 0x20 {
+        offset += 1;
+    }
+    offset
+}
+
+/// Length of the leading run of bytes `!= 0x1b` (non-ESC bytes).
+#[inline]
+fn non_esc_run_len(bytes: &[u8]) -> usize {
+    const ESC: u64 = 0x1b1b_1b1b_1b1b_1b1b;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut offset = 0;
+    while offset + 8 <= bytes.len() {
+        let w = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+        let x = w ^ ESC;
+        let zero = x.wrapping_sub(LO) & !x & HI;
+        if zero != 0 {
+            return offset + (zero.trailing_zeros() / 8) as usize;
+        }
+        offset += 8;
+    }
+    while offset < bytes.len() && bytes[offset] != 0x1b {
+        offset += 1;
+    }
+    offset
 }
 
 fn c_is_space(byte: u8) -> bool {
@@ -618,16 +735,17 @@ fn input_get(parser: &Parser, validx: u32, minval: i32, defval: i32) -> i32 {
     retval
 }
 
-fn input_clear(parser: &mut Parser, host: &mut dyn VtHost) {
-    host.clear_ground_timer();
+fn input_clear(parser: &mut Parser, _host: &mut dyn VtHost) {
+    parser.ground_timer_wanted = false;
     parser.clear_buffers();
 }
 
-fn input_ground(parser: &mut Parser, host: &mut dyn VtHost) {
-    host.clear_ground_timer();
-    parser.since_ground.clear();
-    parser.since_ground.shrink_to(SINCE_GROUND_KEEP);
-    parser.shrink_buffer();
+fn input_ground(parser: &mut Parser, _host: &mut dyn VtHost) {
+    parser.ground_timer_wanted = false;
+    if !parser.since_ground.is_empty() {
+        parser.since_ground.clear();
+        parser.since_ground.shrink_to(SINCE_GROUND_KEEP);
+    }
 }
 
 fn input_print(parser: &mut Parser, host: &mut dyn VtHost) -> i32 {
@@ -1196,7 +1314,7 @@ fn input_end_bel(parser: &mut Parser, _host: &mut dyn VtHost) -> i32 {
 
 fn input_enter_dcs(parser: &mut Parser, host: &mut dyn VtHost) {
     input_clear(parser, host);
-    host.start_ground_timer();
+    parser.ground_timer_wanted = true;
     parser.flags &= !INPUT_LAST;
 }
 
@@ -1233,7 +1351,7 @@ fn input_dcs_dispatch(parser: &mut Parser, host: &mut dyn VtHost) -> i32 {
 
 fn input_enter_osc(parser: &mut Parser, host: &mut dyn VtHost) {
     input_clear(parser, host);
-    host.start_ground_timer();
+    parser.ground_timer_wanted = true;
     parser.flags &= !INPUT_LAST;
 }
 
@@ -1530,7 +1648,7 @@ fn dispatch_osc_7501(host: &mut dyn VtHost, p: &CStr, end_type: InputEndType) {
 
 fn input_enter_apc(parser: &mut Parser, host: &mut dyn VtHost) {
     input_clear(parser, host);
-    host.start_ground_timer();
+    parser.ground_timer_wanted = true;
     parser.flags &= !INPUT_LAST;
 }
 
@@ -1550,7 +1668,7 @@ fn input_exit_apc(parser: &mut Parser, host: &mut dyn VtHost) {
 
 fn input_enter_rename(parser: &mut Parser, host: &mut dyn VtHost) {
     input_clear(parser, host);
-    host.start_ground_timer();
+    parser.ground_timer_wanted = true;
     parser.flags &= !INPUT_LAST;
 }
 

@@ -1560,29 +1560,38 @@ fn redraw_draw_scene(
     } else {
         redraw_draw_lines(&mut dctx, flags);
     }
-    if flags & REDRAW_PANE != 0 {
-        let mut visible_kitty_ids = std::collections::BTreeSet::new();
-        for pane_owner in window_owner
+    let has_menu = window_owner.menu_observer().is_some();
+    if flags & (REDRAW_PANE | REDRAW_MENU) != 0 {
+        let visible_panes: Vec<_> = window_owner
             .pane_snapshot()
             .iter()
             .filter_map(std::rc::Weak::upgrade)
             .filter(|pane| pane.is_visible())
-        {
-            visible_kitty_ids.extend(pane_owner.visible_kitty_ids());
+            .collect();
+        let has_floating = visible_panes.iter().any(|pane| pane.is_floating());
+        let pane_can_show_images = |pane: &std::rc::Rc<std::cell::RefCell<window_pane>>| {
+            !has_menu && (!has_floating || pane.is_floating())
+        };
+        let mut visible_kitty_ids = std::collections::BTreeSet::new();
+        for pane_owner in &visible_panes {
+            if pane_can_show_images(pane_owner) {
+                visible_kitty_ids.extend(pane_owner.visible_kitty_ids());
+            }
         }
         crate::tty::tty_sync_kitty_images(client_owner, &visible_kitty_ids);
-        if let Some(wp) = wp {
-            redraw_draw_pane_prompt(&mut dctx, wp);
-            redraw_draw_pane_images(&dctx, wp);
-        } else {
-            for pane_owner in window_owner
-                .pane_snapshot()
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .filter(|pane| pane.is_visible())
-            {
-                redraw_draw_pane_prompt(&mut dctx, &pane_owner);
-                redraw_draw_pane_images(&dctx, &pane_owner);
+        if flags & REDRAW_PANE != 0 {
+            if let Some(wp) = wp {
+                redraw_draw_pane_prompt(&mut dctx, wp);
+                if pane_can_show_images(wp) {
+                    redraw_draw_pane_images(&dctx, wp);
+                }
+            } else {
+                for pane_owner in &visible_panes {
+                    redraw_draw_pane_prompt(&mut dctx, pane_owner);
+                    if pane_can_show_images(pane_owner) {
+                        redraw_draw_pane_images(&dctx, pane_owner);
+                    }
+                }
             }
         }
     }

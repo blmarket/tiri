@@ -2627,7 +2627,19 @@ fn screen_write_insert_clears(ctx: &mut screen_write_ctx, mut px: u_int, mut nx:
     screen_write_collect_insert_clear(ctx, start, xx.wrapping_sub(start), bg as u_int);
 }
 pub fn screen_write_collect_end(ctx: &mut screen_write_ctx) {
-    let row = ctx.with_screen(|s| s.cy) as usize;
+    let (used, collected_cell) = {
+        let item = screen_write_current_item(&mut ctx.item);
+        if item.used == 0 {
+            return;
+        }
+        (item.used, item.gc)
+    };
+    let (cx, row) = ctx.with_screen(|s| (s.cx, s.cy as usize));
+    let start = {
+        let item = screen_write_current_item(&mut ctx.item);
+        item.x = cx;
+        item.x
+    };
     let mut gc: grid_cell = grid_cell {
         data: utf8_data {
             data: [0; 32],
@@ -2645,15 +2657,6 @@ pub fn screen_write_collect_end(ctx: &mut screen_write_ctx) {
     let mut xx: u_int = 0;
     let mut bx: u_int = 0 as u_int;
     let mut bnx: u_int = 0 as u_int;
-    let cx = ctx.with_screen(|s| s.cx);
-    let (start, used, collected_cell) = {
-        let item = screen_write_current_item(&mut ctx.item);
-        if item.used == 0 {
-            return;
-        }
-        item.x = cx;
-        (item.x, item.used, item.gc)
-    };
     screen_write_collect_insert(ctx);
     ctx.with_screen(|s| {
         log_debug(format_args!(
@@ -3450,9 +3453,8 @@ pub fn screen_write_alternateoff(
         if !has_visible {
             continue;
         }
-        for chunk in img.format_transmit_chunks() {
-            screen_write_image(ctx, crate::tty::ImageProtocol::Kitty, None, &chunk);
-        }
+        let stream = img.format_transmit_stream();
+        screen_write_image(ctx, crate::tty::ImageProtocol::Kitty, None, &stream);
         for p in &img.placements {
             if p.x >= pane_sx
                 || p.y >= pane_sy as i32
@@ -3466,7 +3468,14 @@ pub fn screen_write_alternateoff(
                 .rows
                 .saturating_sub(clip_top)
                 .min(pane_sy.saturating_sub(emit_y));
-            let seq = p.format_seq_clipped(img.outer_id, img.pixel_size, clip_top, visible_rows);
+            let visible_cols = p.cols.min(pane_sx.saturating_sub(p.x));
+            let seq = p.format_seq_clipped(
+                img.outer_id,
+                img.pixel_size,
+                clip_top,
+                visible_rows,
+                visible_cols,
+            );
             screen_write_image(
                 ctx,
                 crate::tty::ImageProtocol::Kitty,

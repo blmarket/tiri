@@ -29,9 +29,7 @@ pub(crate) fn pane_output_data(
         .len()
         .checked_sub(skip)
         .expect("pane offset is within input buffer");
-    let mut data = vec![0; len];
-    input.copy_slice(skip, &mut data);
-    data
+    input.copy_range(skip, len)
 }
 
 /// Boxes preserve resize addresses while the queue grows or removes entries.

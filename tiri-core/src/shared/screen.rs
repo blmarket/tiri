@@ -6,15 +6,17 @@ use super::{
     grid::{grid, grid_cell},
     screen_write::screen_write_cline,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ffi::CString;
+use std::io::Write;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct SixelImage {
     pub x: u_int,
     pub y: u_int,
     pub rows: u_int,
-    pub seq: Vec<u8>,
+    pub seq: Rc<Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -29,7 +31,7 @@ pub struct KittyPlacement {
 
 impl KittyPlacement {
     pub fn format_seq(&self, outer_id: u32) -> Vec<u8> {
-        self.format_seq_clipped(outer_id, None, 0, self.rows)
+        self.format_seq_clipped(outer_id, None, 0, self.rows, self.cols)
     }
 
     pub fn format_seq_clipped(
@@ -38,15 +40,24 @@ impl KittyPlacement {
         pixel_size: Option<(u32, u32)>,
         clip_top_rows: u32,
         visible_rows: u32,
+        visible_cols: u32,
     ) -> Vec<u8> {
         let mut out = Vec::with_capacity(96);
-        out.extend_from_slice(format!("\x1B_Ga=p,i={outer_id},q=2,C=1").as_bytes());
-        let clipped = clip_top_rows > 0 || visible_rows < self.rows;
+        let _ = write!(out, "\x1B_Ga=p,i={outer_id},q=2,C=1");
+        let v_clipped = clip_top_rows > 0 || visible_rows < self.rows;
+        let h_clipped = visible_cols < self.cols;
+        let clipped = v_clipped || h_clipped;
         for (k, v) in &self.params {
             if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q" | "C") {
                 continue;
             }
-            if clipped && matches!(k.as_str(), "r" | "c" | "y" | "h") {
+            if clipped && matches!(k.as_str(), "r" | "c") {
+                continue;
+            }
+            if v_clipped && matches!(k.as_str(), "y" | "h") {
+                continue;
+            }
+            if h_clipped && matches!(k.as_str(), "x" | "w") {
                 continue;
             }
             out.push(b',');
@@ -55,10 +66,36 @@ impl KittyPlacement {
             out.extend_from_slice(v.as_bytes());
         }
         if clipped {
+            let eff_cols = visible_cols.max(1);
             let eff_rows = visible_rows.max(1);
-            out.extend_from_slice(format!(",c={},r={eff_rows}", self.cols.max(1)).as_bytes());
-            if let Some((_img_w, img_h)) = pixel_size {
-                if img_h > 0 && self.rows > 0 {
+            let _ = write!(out, ",c={eff_cols},r={eff_rows}");
+            if let Some((img_w, img_h)) = pixel_size {
+                if h_clipped && img_w > 0 && self.cols > 0 {
+                    let orig_x = self
+                        .params
+                        .get("x")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0)
+                        .min(img_w);
+                    let orig_w = self
+                        .params
+                        .get("w")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|&v| v > 0)
+                        .unwrap_or(img_w.saturating_sub(orig_x))
+                        .min(img_w.saturating_sub(orig_x));
+                    if orig_w > 0 {
+                        let new_w = ((u64::from(orig_w) * u64::from(eff_cols))
+                            / u64::from(self.cols))
+                        .max(1) as u32;
+                        let new_w = new_w.min(img_w.saturating_sub(orig_x)).max(1);
+                        if orig_x > 0 {
+                            let _ = write!(out, ",x={orig_x}");
+                        }
+                        let _ = write!(out, ",w={new_w}");
+                    }
+                }
+                if v_clipped && img_h > 0 && self.rows > 0 {
                     let orig_y = self
                         .params
                         .get("y")
@@ -80,7 +117,7 @@ impl KittyPlacement {
                             / u64::from(self.rows))
                         .max(1) as u32;
                         let new_h = new_h.min(img_h.saturating_sub(new_y)).max(1);
-                        out.extend_from_slice(format!(",y={new_y},h={new_h}").as_bytes());
+                        let _ = write!(out, ",y={new_y},h={new_h}");
                     }
                 }
             }
@@ -96,15 +133,16 @@ pub struct KittyImage {
     pub outer_id: u32,
     pub pixel_size: Option<(u32, u32)>,
     pub transmit_params: BTreeMap<String, String>,
-    pub payload: Vec<u8>,
+    pub payload: Rc<Vec<u8>>,
     pub placements: Vec<KittyPlacement>,
+    pub placement_ids: HashSet<u32>,
 }
 
 impl KittyImage {
-    pub fn format_transmit_chunks(&self) -> Vec<Vec<u8>> {
+    pub fn format_transmit_stream(&self) -> Vec<u8> {
         const MAX_CHUNK: usize = 4096;
         let mut header = Vec::with_capacity(64);
-        header.extend_from_slice(format!("\x1B_Ga=t,i={},q=2", self.outer_id).as_bytes());
+        let _ = write!(header, "\x1B_Ga=t,i={},q=2", self.outer_id);
         for (k, v) in &self.transmit_params {
             if matches!(k.as_str(), "a" | "i" | "I" | "m" | "q") {
                 continue;
@@ -120,24 +158,22 @@ impl KittyImage {
                 header.extend_from_slice(&self.payload);
             }
             header.extend_from_slice(b"\x1B\\");
-            return vec![header];
+            return header;
         }
-        let chunks: Vec<&[u8]> = self.payload.chunks(MAX_CHUNK).collect();
-        let last_idx = chunks.len() - 1;
-        let mut out = Vec::with_capacity(chunks.len());
-        for (idx, chunk) in chunks.into_iter().enumerate() {
-            let mut seq = Vec::with_capacity(header.len() + chunk.len() + 16);
+        let n_chunks = self.payload.len().div_ceil(MAX_CHUNK);
+        let mut out = Vec::with_capacity(header.len() + self.payload.len() + n_chunks * 16);
+        let last_idx = n_chunks - 1;
+        for (idx, chunk) in self.payload.chunks(MAX_CHUNK).enumerate() {
             if idx == 0 {
-                seq.extend_from_slice(&header);
-                seq.extend_from_slice(b",m=1;");
+                out.extend_from_slice(&header);
+                out.extend_from_slice(b",m=1;");
             } else if idx == last_idx {
-                seq.extend_from_slice(b"\x1B_Gq=2,m=0;");
+                out.extend_from_slice(b"\x1B_Gq=2,m=0;");
             } else {
-                seq.extend_from_slice(b"\x1B_Gq=2,m=1;");
+                out.extend_from_slice(b"\x1B_Gq=2,m=1;");
             }
-            seq.extend_from_slice(chunk);
-            seq.extend_from_slice(b"\x1B\\");
-            out.push(seq);
+            out.extend_from_slice(chunk);
+            out.extend_from_slice(b"\x1B\\");
         }
         out
     }
@@ -145,6 +181,8 @@ impl KittyImage {
 
 #[derive(Clone, Debug, Default)]
 pub struct KittyPending {
+    pub outer_id: u32,
+    pub flushed: usize,
     pub params: BTreeMap<String, String>,
     pub payload: Vec<u8>,
     pub x: u_int,
@@ -435,7 +473,8 @@ pub const CURSOR_MODES: ::core::ffi::c_int =
 #[cfg(test)]
 mod kitty_screen_tests {
     use super::{KittyImage, KittyPlacement, screen};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
+    use std::rc::Rc;
 
     fn sample_image(pane_id: u32, outer_id: u32, x: u32, y: i32, cols: u32, rows: u32) -> KittyImage {
         KittyImage {
@@ -443,7 +482,7 @@ mod kitty_screen_tests {
             outer_id,
             pixel_size: Some((800, 600)),
             transmit_params: BTreeMap::from([("f".to_owned(), "100".to_owned())]),
-            payload: b"AAAA".to_vec(),
+            payload: Rc::new(b"AAAA".to_vec()),
             placements: vec![KittyPlacement {
                 placement_id: 0,
                 x,
@@ -452,6 +491,7 @@ mod kitty_screen_tests {
                 rows,
                 params: BTreeMap::from([("c".to_owned(), cols.to_string())]),
             }],
+            placement_ids: HashSet::new(),
         }
     }
 
@@ -465,10 +505,16 @@ mod kitty_screen_tests {
         assert!(unclipped.contains(",c=60"), "{unclipped}");
 
         let clipped =
-            String::from_utf8(p.format_seq_clipped(100, img.pixel_size, 5, 15)).unwrap();
+            String::from_utf8(p.format_seq_clipped(100, img.pixel_size, 5, 15, 60)).unwrap();
         assert!(clipped.contains("a=p,i=100,q=2,C=1"), "{clipped}");
         assert!(clipped.contains(",c=60,r=15"), "{clipped}");
         assert!(clipped.contains(",y=150,h=450"), "{clipped}");
+
+        let h_clipped =
+            String::from_utf8(p.format_seq_clipped(100, img.pixel_size, 0, 20, 30)).unwrap();
+        assert!(h_clipped.contains("a=p,i=100,q=2,C=1"), "{h_clipped}");
+        assert!(h_clipped.contains(",c=30,r=20"), "{h_clipped}");
+        assert!(h_clipped.contains(",w=400"), "{h_clipped}");
     }
 
     #[test]

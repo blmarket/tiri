@@ -158,16 +158,46 @@ impl SegmentedBuf {
 
     /// Copy up to `limit` prefix bytes into an owned vector without consuming them.
     pub fn copy_prefix(&self, limit: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.copy_prefix_into(limit, &mut bytes);
+        bytes
+    }
+
+    /// Copy up to `limit` prefix bytes into `out` (clearing `out` first) without consuming them.
+    pub fn copy_prefix_into(&self, limit: usize, out: &mut Vec<u8>) {
+        out.clear();
         let count = limit.min(self.len);
-        let mut bytes = Vec::with_capacity(count);
+        out.reserve(count);
         for chunk in self.chunks() {
-            let take = chunk.len().min(count - bytes.len());
-            bytes.extend_from_slice(&chunk[..take]);
-            if bytes.len() == count {
+            let take = chunk.len().min(count - out.len());
+            out.extend_from_slice(&chunk[..take]);
+            if out.len() == count {
                 break;
             }
         }
-        bytes
+    }
+
+    /// Copy up to `len` bytes starting at `offset` into a newly allocated vector without zero-initializing it.
+    pub fn copy_range(&self, mut offset: usize, len: usize) -> Vec<u8> {
+        if offset >= self.len || len == 0 {
+            return Vec::new();
+        }
+        let count = len.min(self.len - offset);
+        let mut out = Vec::with_capacity(count);
+        for chunk in self.chunks() {
+            if offset >= chunk.len() {
+                offset -= chunk.len();
+                continue;
+            }
+            let chunk = &chunk[offset..];
+            let take = chunk.len().min(count - out.len());
+            out.extend_from_slice(&chunk[..take]);
+            offset = 0;
+            if out.len() == count {
+                break;
+            }
+        }
+        out
     }
 
     /// Copy bytes starting at `offset` into `dst` without consuming them.

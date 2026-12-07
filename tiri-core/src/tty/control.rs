@@ -367,22 +367,26 @@ pub(super) fn tty_start_write(terminal: &mut tty, observer: ClientWeak) {
         crate::reactor::task_start(move || {
             let source = tiri_rt::Io::new(lease?)?;
             Ok(async move {
+                let mut write_buf = Vec::new();
                 loop {
-                    let bytes = std::future::poll_fn(|cx| {
+                    let has_data = std::future::poll_fn(|cx| {
                         let Some(owner) = observer.upgrade() else {
-                            return std::task::Poll::Ready(None);
+                            return std::task::Poll::Ready(false);
                         };
                         let mut terminal = owner.borrow_terminal_mut();
                         let out = terminal.out.as_ref().expect("open TTY buffer");
                         if !out.is_empty() {
-                            return std::task::Poll::Ready(Some(out.copy_prefix(65536)));
+                            out.copy_prefix_into(65536, &mut write_buf);
+                            return std::task::Poll::Ready(true);
                         }
                         terminal.write_wake = Some(cx.local_waker().clone());
                         std::task::Poll::Pending
                     })
                     .await;
-                    let Some(bytes) = bytes else { return };
-                    let buffers = [std::io::IoSlice::new(&bytes)];
+                    if !has_data {
+                        return;
+                    }
+                    let buffers = [std::io::IoSlice::new(&write_buf)];
                     let result = source.write(&buffers, None).await;
                     let Some(owner) = observer.upgrade() else {
                         return;
@@ -1517,6 +1521,10 @@ pub fn tty_has_kitty(owner: &ClientRef) -> bool {
     owner.borrow_terminal().flags & TTY_HAVEKITTY != 0
 }
 
+pub fn tty_has_placed_kitty(owner: &ClientRef, outer_id: u32) -> bool {
+    owner.borrow_terminal().placed_kitty_ids.contains(&outer_id)
+}
+
 fn parse_kitty_tracking_event(bytes: &[u8]) -> Option<(u8, u32)> {
     let body = bytes.strip_prefix(b"\x1B_G")?.strip_suffix(b"\x1B\\")?;
     let kv = match body.iter().position(|&b| b == b';') {
@@ -1577,26 +1585,37 @@ pub fn tty_emit_image(
         return;
     }
     if protocol == ImageProtocol::Kitty {
-        if let Some((action, id)) = parse_kitty_tracking_event(bytes) {
-            let mut terminal = owner.borrow_terminal_mut();
-            match action {
-                b'p' | b'T' => {
-                    terminal.placed_kitty_ids.insert(id);
+        let trackable = bytes.len() >= 6
+            && &bytes[..5] == b"\x1B_Ga="
+            && matches!(bytes[5], b'p' | b'T' | b'd');
+        if trackable {
+            if let Some((action, id)) = parse_kitty_tracking_event(bytes) {
+                let mut terminal = owner.borrow_terminal_mut();
+                match action {
+                    b'p' | b'T' => {
+                        terminal.placed_kitty_ids.insert(id);
+                    }
+                    b'd' => {
+                        terminal.placed_kitty_ids.remove(&id);
+                    }
+                    _ => {}
                 }
-                b'd' => {
-                    terminal.placed_kitty_ids.remove(&id);
-                }
-                _ => {}
             }
         }
     }
     terminal_set!(owner, flags, |=, TTY_NOBLOCK);
     if let Some((x, y)) = pos {
-        let cup = format!("\x1B[{};{}H", y + 1, x + 1);
-        tty_add(owner, cup.as_bytes());
+        use std::io::Write as _;
+        let mut cup_buf = [0u8; 32];
+        let mut cur = std::io::Cursor::new(&mut cup_buf[..]);
+        let _ = write!(cur, "\x1B[{};{}H", y + 1, x + 1);
+        let len = cur.position() as usize;
+        tty_add(owner, &cup_buf[..len]);
     }
     tty_add(owner, bytes);
-    tty_invalidate(owner);
+    if protocol != ImageProtocol::Kitty || pos.is_some() {
+        tty_invalidate(owner);
+    }
 }
 
 /// A screen update replayed on every client showing that screen.
