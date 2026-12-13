@@ -201,3 +201,35 @@ fn configuration_overrides_the_ctrl_a_keys() {
         server.success(&["capture-pane", "-p"]).contains("^A")
     });
 }
+
+#[test]
+fn wheel_left_and_right_select_panes() {
+    let (server, mut client) = attached();
+    server.success(&["set", "-g", "mouse", "on"]);
+    client.send(b"\x01c");
+    wait_until("second pane", || ids(&server).len() == 2);
+    client.send(b"\x01c");
+    wait_until("third pane", || ids(&server).len() == 3);
+    let panes = ids(&server);
+    assert_eq!(server.display("#{pane_id}"), panes[2]);
+
+    client.send(b"\x1b[<66;10;5M\x1b[<66;10;5M");
+    wait_until("two SGR wheel-left events", || {
+        server.display("#{pane_id}") == panes[0]
+    });
+
+    client.send(b"\x1b[<67;10;5M\x1b[<67;10;5M");
+    wait_until("two SGR wheel-right events", || {
+        server.display("#{pane_id}") == panes[2]
+    });
+
+    client.send(b"\x1b[M\x62\x2a\x25");
+    wait_until("default wheel-left event", || {
+        server.display("#{pane_id}") == panes[1]
+    });
+
+    client.send(b"\x1b[M\x63\x2a\x25");
+    wait_until("default wheel-right event", || {
+        server.display("#{pane_id}") == panes[2]
+    });
+}

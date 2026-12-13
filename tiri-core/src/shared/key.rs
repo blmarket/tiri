@@ -7,7 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub type key_code = ::core::ffi::c_ulonglong;
 
 pub(crate) type key_code_type = ::core::ffi::c_uint;
-pub(crate) const KEYC_TYPE_NOTYPE: key_code_type = 13;
+pub(crate) const KEYC_TYPE_NOTYPE: key_code_type = 15;
+pub const KEYC_TYPE_WHEELRIGHT: key_code_type = 14;
+pub(crate) const KEYC_TYPE_WHEELLEFT: key_code_type = 13;
 pub const KEYC_TYPE_TRIPLECLICK: key_code_type = 12;
 pub(crate) const KEYC_TYPE_DOUBLECLICK: key_code_type = 11;
 pub(crate) const KEYC_TYPE_SECONDCLICK: key_code_type = 10;
@@ -1376,11 +1378,14 @@ pub(crate) const KEYC_VI: key_code = 9007199254740992;
 pub const fn keyc_is_mouse(key: key_code) -> bool {
     let key_type = key & KEYC_MASK_TYPE;
     key_type >= (KEYC_TYPE_MOUSEMOVE as key_code) << 32
-        && key_type <= (KEYC_TYPE_TRIPLECLICK as key_code) << 32
+        && key_type <= (KEYC_TYPE_WHEELRIGHT as key_code) << 32
 }
 
 pub(crate) const fn keyc_is_wheel(key_type: key_code_type) -> bool {
-    key_type == KEYC_TYPE_WHEELUP || key_type == KEYC_TYPE_WHEELDOWN
+    key_type == KEYC_TYPE_WHEELUP
+        || key_type == KEYC_TYPE_WHEELDOWN
+        || key_type == KEYC_TYPE_WHEELLEFT
+        || key_type == KEYC_TYPE_WHEELRIGHT
 }
 
 pub const KEY_BINDING_REPEAT: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
@@ -1548,7 +1553,7 @@ mod tests {
         assert_eq!(size_of::<key_code_mouse_location>(), 4);
         assert_eq!(align_of::<key_code_mouse_location>(), 4);
         assert_eq!(KEYC_TYPE_UNICODE, 0);
-        assert_eq!(KEYC_TYPE_NOTYPE, 13);
+        assert_eq!(KEYC_TYPE_NOTYPE, 15);
         assert_eq!(KEYC_F1, 8589934600);
         assert_eq!(KEYC_META, 0x100000000000);
         assert_eq!(KEYC_MASK_MODIFIERS, 0xff0000000000);

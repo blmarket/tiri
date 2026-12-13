@@ -31,6 +31,8 @@ pub const MOUSE_MASK_BUTTONS: ::core::ffi::c_int = 195 as ::core::ffi::c_int;
 pub const MOUSE_MASK_DRAG: ::core::ffi::c_int = 32 as ::core::ffi::c_int;
 pub const MOUSE_WHEEL_UP: ::core::ffi::c_int = 64 as ::core::ffi::c_int;
 pub const MOUSE_WHEEL_DOWN: ::core::ffi::c_int = 65 as ::core::ffi::c_int;
+pub const MOUSE_WHEEL_LEFT: ::core::ffi::c_int = 66 as ::core::ffi::c_int;
+pub const MOUSE_WHEEL_RIGHT: ::core::ffi::c_int = 67 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_1: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 pub const MOUSE_MASK_SHIFT: ::core::ffi::c_int = 4 as ::core::ffi::c_int;
 pub const MOUSE_MASK_META: ::core::ffi::c_int = 8 as ::core::ffi::c_int;
@@ -39,8 +41,6 @@ pub const MOUSE_MASK_MODIFIERS: ::core::ffi::c_int =
     MOUSE_MASK_SHIFT | MOUSE_MASK_META | MOUSE_MASK_CTRL;
 pub const MOUSE_BUTTON_3: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_2: ::core::ffi::c_int = 1 as ::core::ffi::c_int;
-pub const MOUSE_BUTTON_6: ::core::ffi::c_int = 66 as ::core::ffi::c_int;
-pub const MOUSE_BUTTON_7: ::core::ffi::c_int = 67 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_8: ::core::ffi::c_int = 128 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_9: ::core::ffi::c_int = 129 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_10: ::core::ffi::c_int = 130 as ::core::ffi::c_int;
@@ -48,5 +48,8 @@ pub const MOUSE_BUTTON_11: ::core::ffi::c_int = 131 as ::core::ffi::c_int;
 
 pub const fn mouse_is_wheel(b: u_int) -> bool {
     let button = b & MOUSE_MASK_BUTTONS as u_int;
-    button == MOUSE_WHEEL_UP as u_int || button == MOUSE_WHEEL_DOWN as u_int
+    button == MOUSE_WHEEL_UP as u_int
+        || button == MOUSE_WHEEL_DOWN as u_int
+        || button == MOUSE_WHEEL_LEFT as u_int
+        || button == MOUSE_WHEEL_RIGHT as u_int
 }

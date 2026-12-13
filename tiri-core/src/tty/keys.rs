@@ -3395,6 +3395,8 @@ mod reply_parser_tests {
         );
         assert_eq!(mouse(&mut terminal, b"\x1b[<64;1;1m").0, -2);
         assert_eq!(mouse(&mut terminal, b"\x1b[<65;1;1m").0, -2);
+        assert_eq!(mouse(&mut terminal, b"\x1b[<66;1;1m").0, -2);
+        assert_eq!(mouse(&mut terminal, b"\x1b[<67;1;1m").0, -2);
         assert_eq!(mouse(&mut terminal, b"\x1b[<64;1;1M").0, 0);
         assert_eq!(mouse(&mut terminal, b"\x1b[<0;0;1M").0, -2);
         assert_eq!(mouse(&mut terminal, b"\x1b[<0;1;0M").0, -2);
@@ -3411,6 +3413,14 @@ mod reply_parser_tests {
             ),
             (64, 0, 0)
         );
+        let (n, size, m) = mouse(&mut terminal, b"\x1b[<66;10;5M");
+        assert_eq!((n, size, m.b, m.x, m.y), (0, 11, 66, 9, 4));
+        let (n, size, m) = mouse(&mut terminal, b"\x1b[<67;10;5M");
+        assert_eq!((n, size, m.b, m.x, m.y), (0, 11, 67, 9, 4));
+        let (n, size, m) = mouse(&mut terminal, b"\x1b[M\x62\x2a\x25");
+        assert_eq!((n, size, m.b, m.x, m.y), (0, 6, 66, 9, 4));
+        let (n, size, m) = mouse(&mut terminal, b"\x1b[M\x63\x2a\x25");
+        assert_eq!((n, size, m.b, m.x, m.y), (0, 6, 67, 9, 4));
     }
 
     fn clipboard(bytes: &[u8]) -> (i32, size_t, Option<(Vec<u8>, u8)>) {

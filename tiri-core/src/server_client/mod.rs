@@ -113,15 +113,15 @@ use crate::shared::key::{
     KEYC_REPORT_DARK_THEME, KEYC_REPORT_LIGHT_THEME, KEYC_SENT, KEYC_SHIFT, KEYC_TYPE_DOUBLECLICK,
     KEYC_TYPE_MOUSEDOWN, KEYC_TYPE_MOUSEDRAG, KEYC_TYPE_MOUSEDRAGEND, KEYC_TYPE_MOUSEMOVE,
     KEYC_TYPE_MOUSEUP, KEYC_TYPE_NOTYPE, KEYC_TYPE_SECONDCLICK, KEYC_TYPE_TRIPLECLICK,
-    KEYC_TYPE_WHEELDOWN, KEYC_TYPE_WHEELUP, KEYC_UNKNOWN, key_code, key_code_mouse_location,
-    key_code_type, keyc_is_mouse, keyc_is_wheel,
+    KEYC_TYPE_WHEELDOWN, KEYC_TYPE_WHEELLEFT, KEYC_TYPE_WHEELRIGHT, KEYC_TYPE_WHEELUP,
+    KEYC_UNKNOWN, key_code, key_code_mouse_location, key_code_type, keyc_is_mouse, keyc_is_wheel,
 };
 use crate::shared::key::{key_event, key_table, KeyBindingCommand};
 use crate::shared::limits::UINT_MAX;
 use crate::shared::mouse::{
     mouse_is_wheel, MOUSE_BUTTON_1, MOUSE_BUTTON_10, MOUSE_BUTTON_11, MOUSE_BUTTON_2,
-    MOUSE_BUTTON_3, MOUSE_BUTTON_6, MOUSE_BUTTON_7, MOUSE_BUTTON_8, MOUSE_BUTTON_9,
-    MOUSE_MASK_BUTTONS, MOUSE_MASK_CTRL, MOUSE_MASK_DRAG, MOUSE_MASK_META, MOUSE_MASK_SHIFT,
+    MOUSE_BUTTON_3, MOUSE_BUTTON_8, MOUSE_BUTTON_9, MOUSE_MASK_BUTTONS, MOUSE_MASK_CTRL,
+    MOUSE_MASK_DRAG, MOUSE_MASK_META, MOUSE_MASK_SHIFT, MOUSE_WHEEL_DOWN, MOUSE_WHEEL_LEFT,
     MOUSE_WHEEL_UP,
 };
 use crate::shared::pane::window_pane;
@@ -981,7 +981,9 @@ fn server_client_check_mouse(client_owner: &ClientRef, event: &mut key_event) ->
         } else if mouse_is_wheel(event.m.b) {
             type_0 = match event.m.b & MOUSE_MASK_BUTTONS as u_int {
                 b if b == MOUSE_WHEEL_UP as u_int => KEYC_TYPE_WHEELUP,
-                _ => KEYC_TYPE_WHEELDOWN,
+                b if b == MOUSE_WHEEL_DOWN as u_int => KEYC_TYPE_WHEELDOWN,
+                b if b == MOUSE_WHEEL_LEFT as u_int => KEYC_TYPE_WHEELLEFT,
+                _ => KEYC_TYPE_WHEELRIGHT,
             };
             x = event.m.x;
             y = event.m.y;
@@ -1376,10 +1378,6 @@ fn server_client_check_mouse(client_owner: &ClientRef, event: &mut key_event) ->
                 bn = 2 as u_int;
             } else if b & MOUSE_MASK_BUTTONS as u_int == MOUSE_BUTTON_3 as u_int {
                 bn = 3 as u_int;
-            } else if b & MOUSE_MASK_BUTTONS as u_int == MOUSE_BUTTON_6 as u_int {
-                bn = 6 as u_int;
-            } else if b & MOUSE_MASK_BUTTONS as u_int == MOUSE_BUTTON_7 as u_int {
-                bn = 7 as u_int;
             } else if b & MOUSE_MASK_BUTTONS as u_int == MOUSE_BUTTON_8 as u_int {
                 bn = 8 as u_int;
             } else if b & MOUSE_MASK_BUTTONS as u_int == MOUSE_BUTTON_9 as u_int {
