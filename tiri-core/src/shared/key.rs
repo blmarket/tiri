@@ -1372,46 +1372,16 @@ pub const KEYC_UNKNOWN: key_code = 8589934593;
 pub(crate) const KEYC_UP: key_code = 8589934619;
 pub(crate) const KEYC_USER: key_code = 4294967296;
 pub(crate) const KEYC_VI: key_code = 9007199254740992;
-pub(crate) const KEYC_WHEELDOWN_BORDER: key_code = 34359738373;
-pub(crate) const KEYC_WHEELDOWN_CONTROL0: key_code = 34359738378;
-pub(crate) const KEYC_WHEELDOWN_CONTROL1: key_code = 34359738379;
-pub(crate) const KEYC_WHEELDOWN_CONTROL2: key_code = 34359738380;
-pub(crate) const KEYC_WHEELDOWN_CONTROL3: key_code = 34359738381;
-pub(crate) const KEYC_WHEELDOWN_CONTROL4: key_code = 34359738382;
-pub(crate) const KEYC_WHEELDOWN_CONTROL5: key_code = 34359738383;
-pub(crate) const KEYC_WHEELDOWN_CONTROL6: key_code = 34359738384;
-pub(crate) const KEYC_WHEELDOWN_CONTROL7: key_code = 34359738385;
-pub(crate) const KEYC_WHEELDOWN_CONTROL8: key_code = 34359738386;
-pub(crate) const KEYC_WHEELDOWN_CONTROL9: key_code = 34359738387;
-pub(crate) const KEYC_WHEELDOWN_EMPTY: key_code = 34359738377;
-pub(crate) const KEYC_WHEELDOWN_PANE: key_code = 34359738368;
-pub(crate) const KEYC_WHEELDOWN_SCROLLBAR_DOWN: key_code = 34359738376;
-pub(crate) const KEYC_WHEELDOWN_SCROLLBAR_SLIDER: key_code = 34359738375;
-pub(crate) const KEYC_WHEELDOWN_SCROLLBAR_UP: key_code = 34359738374;
-pub(crate) const KEYC_WHEELDOWN_STATUS: key_code = 34359738369;
-pub(crate) const KEYC_WHEELDOWN_STATUS_DEFAULT: key_code = 34359738372;
-pub(crate) const KEYC_WHEELDOWN_STATUS_LEFT: key_code = 34359738370;
-pub(crate) const KEYC_WHEELDOWN_STATUS_RIGHT: key_code = 34359738371;
-pub(crate) const KEYC_WHEELUP_BORDER: key_code = 38654705669;
-pub(crate) const KEYC_WHEELUP_CONTROL0: key_code = 38654705674;
-pub(crate) const KEYC_WHEELUP_CONTROL1: key_code = 38654705675;
-pub(crate) const KEYC_WHEELUP_CONTROL2: key_code = 38654705676;
-pub(crate) const KEYC_WHEELUP_CONTROL3: key_code = 38654705677;
-pub(crate) const KEYC_WHEELUP_CONTROL4: key_code = 38654705678;
-pub(crate) const KEYC_WHEELUP_CONTROL5: key_code = 38654705679;
-pub(crate) const KEYC_WHEELUP_CONTROL6: key_code = 38654705680;
-pub(crate) const KEYC_WHEELUP_CONTROL7: key_code = 38654705681;
-pub(crate) const KEYC_WHEELUP_CONTROL8: key_code = 38654705682;
-pub(crate) const KEYC_WHEELUP_CONTROL9: key_code = 38654705683;
-pub(crate) const KEYC_WHEELUP_EMPTY: key_code = 38654705673;
-pub(crate) const KEYC_WHEELUP_PANE: key_code = 38654705664;
-pub(crate) const KEYC_WHEELUP_SCROLLBAR_DOWN: key_code = 38654705672;
-pub(crate) const KEYC_WHEELUP_SCROLLBAR_SLIDER: key_code = 38654705671;
-pub(crate) const KEYC_WHEELUP_SCROLLBAR_UP: key_code = 38654705670;
-pub(crate) const KEYC_WHEELUP_STATUS: key_code = 38654705665;
-pub(crate) const KEYC_WHEELUP_STATUS_DEFAULT: key_code = 38654705668;
-pub(crate) const KEYC_WHEELUP_STATUS_LEFT: key_code = 38654705666;
-pub(crate) const KEYC_WHEELUP_STATUS_RIGHT: key_code = 38654705667;
+
+pub const fn keyc_is_mouse(key: key_code) -> bool {
+    let key_type = key & KEYC_MASK_TYPE;
+    key_type >= (KEYC_TYPE_MOUSEMOVE as key_code) << 32
+        && key_type <= (KEYC_TYPE_TRIPLECLICK as key_code) << 32
+}
+
+pub(crate) const fn keyc_is_wheel(key_type: key_code_type) -> bool {
+    key_type == KEYC_TYPE_WHEELUP || key_type == KEYC_TYPE_WHEELDOWN
+}
 
 pub const KEY_BINDING_REPEAT: ::core::ffi::c_int = 0x1 as ::core::ffi::c_int;
 

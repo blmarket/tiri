@@ -10,7 +10,7 @@ use tiri_core::server_client::Client as _;
 use tiri_core::shared::abi::u_char;
 use tiri_core::shared::client::{ClientRef, ClientWeak};
 use tiri_core::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK,
+    KEYC_MASK_KEY, KEYC_MOUSE, keyc_is_mouse,
 };
 use tiri_core::shared::session::SessionRef;
 use tiri_core::actions::mouse_pane as cmd_mouse_pane;
@@ -127,12 +127,7 @@ async fn cmd_copy_mode_exec(
     line_numbers = 1 as ::core::ffi::c_int;
     if event.key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(event.key)
     {
         line_numbers = 0 as ::core::ffi::c_int;
     }

@@ -36,7 +36,7 @@ use crate::shared::client::{CLIENT_CONTROL, CLIENT_REDRAWSTATUS, CLIENT_STATUSFO
 use crate::shared::format::{FORMAT_FORCE, FORMAT_NONE, FORMAT_STATUS};
 use crate::shared::grid::{grid_cell, utf8_data};
 use crate::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, key_code,
+    KEYC_MASK_KEY, KEYC_MOUSE, keyc_is_mouse, key_code,
 };
 use crate::shared::mouse::{mouse_event, MOUSE_BUTTON_1, MOUSE_MASK_BUTTONS, MOUSE_MASK_DRAG};
 use crate::shared::prompt::{PROMPT_KEY_NOT_HANDLED, prompt_key_result, prompt_type};
@@ -690,12 +690,7 @@ pub(crate) fn status_prompt_key(
     let mut redraw: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
     if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(key)
     {
         let Some(m) = m else {
             return PROMPT_KEY_NOT_HANDLED;

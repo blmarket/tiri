@@ -25,8 +25,8 @@ use crate::shared::client::ClientRef;
 use crate::reactor::Timer;
 use crate::shared::grid::{GRID_ATTR_CHARSET, grid_cell, utf8_data};
 use crate::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, key_code,
+    KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE,
+    keyc_is_mouse, key_code,
 };
 use crate::shared::layout::layout_geometry;
 use crate::shared::limits::UINT_MAX;
@@ -1003,12 +1003,7 @@ fn window_panes_get_target(
     }
     if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(key)
     {
         if key != KEYC_MOUSEDOWN1_PANE as ::core::ffi::c_ulong as key_code
             || m.is_none_or(|m| {
@@ -1044,13 +1039,7 @@ fn window_panes_key(
         if window_panes_data(&wme).borrow().ignore_keys == 0
             && !(key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
                 == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-                || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                    >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                        << 32 as ::core::ffi::c_int
-                    && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                        <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int
-                            as ::core::ffi::c_ulonglong)
-                            << 32 as ::core::ffi::c_int)
+                || keyc_is_mouse(key))
         {
             mode_pane_owner.reset_mode();
         }

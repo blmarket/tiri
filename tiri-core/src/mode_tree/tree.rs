@@ -36,9 +36,9 @@ use crate::shared::colour::{COLOUR_FLAG_THEME, COLOUR_THEME_CYAN};
 use crate::shared::format::format_tree;
 use crate::shared::grid::{grid_cell, utf8_data};
 use crate::shared::key::{
-    key_code, KEYC_DOUBLECLICK1_PANE, KEYC_FOCUS_IN, KEYC_FOCUS_OUT, KEYC_MASK_KEY, KEYC_MASK_TYPE,
+    key_code, KEYC_DOUBLECLICK1_PANE, KEYC_FOCUS_IN, KEYC_FOCUS_OUT, KEYC_MASK_KEY,
     KEYC_META, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_MOUSEDOWN3_PANE, KEYC_NONE,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN,
+    KEYC_UNKNOWN, keyc_is_mouse,
 };
 use crate::shared::layout::BOX_LINES_DEFAULT;
 use crate::shared::menu::{menu_choice_cb, menu_item, MenuSelection};
@@ -1935,12 +1935,7 @@ pub fn mode_tree_key(
                 client_owner.map(Rc::downgrade).unwrap_or_default();
         }
         if *key & KEYC_MASK_KEY == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-            || *key & KEYC_MASK_TYPE
-                >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
-                && *key & KEYC_MASK_TYPE
-                    <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                        << 32 as ::core::ffi::c_int
+            || keyc_is_mouse(*key)
         {
             if m.is_none_or(|m| {
                 m.b & MOUSE_MASK_BUTTONS as u_int != MOUSE_BUTTON_1 as u_int
@@ -2015,12 +2010,7 @@ pub fn mode_tree_key(
     }
     if tree.borrow().help != 0 {
         if *key & KEYC_MASK_KEY == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-            || *key & KEYC_MASK_TYPE
-                >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
-                && *key & KEYC_MASK_TYPE
-                    <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                        << 32 as ::core::ffi::c_int
+            || keyc_is_mouse(*key)
         {
             *key = KEYC_NONE as ::core::ffi::c_ulong as key_code;
             return 0 as ::core::ffi::c_int;
@@ -2038,12 +2028,7 @@ pub fn mode_tree_key(
     }
     let is_mouse_key = *key & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || *key & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && *key & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int;
+        || keyc_is_mouse(*key);
     if let Some(m) = m.filter(|_| is_mouse_key) {
         if mouse_at(&mode_pane_owner, m, &mut x, &mut y, 0 as ::core::ffi::c_int)
             != 0 as ::core::ffi::c_int

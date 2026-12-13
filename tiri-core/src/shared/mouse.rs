@@ -45,3 +45,8 @@ pub const MOUSE_BUTTON_8: ::core::ffi::c_int = 128 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_9: ::core::ffi::c_int = 129 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_10: ::core::ffi::c_int = 130 as ::core::ffi::c_int;
 pub const MOUSE_BUTTON_11: ::core::ffi::c_int = 131 as ::core::ffi::c_int;
+
+pub const fn mouse_is_wheel(b: u_int) -> bool {
+    let button = b & MOUSE_MASK_BUTTONS as u_int;
+    button == MOUSE_WHEEL_UP as u_int || button == MOUSE_WHEEL_DOWN as u_int
+}

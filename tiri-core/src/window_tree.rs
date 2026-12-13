@@ -34,8 +34,8 @@ use crate::shared::format::format_tree;
 use crate::shared::format::{FORMAT_NONE, FORMAT_PANE, FORMAT_WINDOW};
 use crate::shared::grid::{grid_cell, utf8_data, GRID_ATTR_CHARSET};
 use crate::shared::key::{
-    key_code, KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_NONE,
-    KEYC_RIGHT, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN,
+    key_code, KEYC_MASK_KEY, KEYC_MOUSE, KEYC_MOUSEDOWN1_PANE, KEYC_NONE,
+    KEYC_RIGHT, keyc_is_mouse, KEYC_UNKNOWN,
 };
 use crate::shared::layout::BOX_LINES_DEFAULT;
 use crate::shared::menu::menu_item;
@@ -2210,12 +2210,7 @@ fn window_tree_key(
         }
         if !((key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
             == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-            || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
-                && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                    <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                        << 32 as ::core::ffi::c_int)
+            || keyc_is_mouse(key))
             && m.is_some())
         {
             break;

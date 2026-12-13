@@ -1,6 +1,6 @@
 use std::ffi::CStr;
 
-pub static DEFAULT_BINDINGS: [&CStr; 296] = [
+pub static DEFAULT_BINDINGS: &[&CStr] = &[
     c"bind -N 'Send the prefix key' C-b { send-prefix }",
     c"bind -N 'Rotate through the panes' C-o { rotate-window }",
     c"bind -N 'Suspend the current client' C-z { suspend-client }",

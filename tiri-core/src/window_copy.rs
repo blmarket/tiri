@@ -58,7 +58,7 @@ use crate::shared::input::input_ctx;
 use crate::shared::job::JOB_NOWAIT;
 use crate::shared::key::{MODEKEY_EMACS, MODEKEY_VI};
 use crate::shared::limits::{INT_MAX, UCHAR_MAX, UINT_MAX};
-use crate::shared::mouse::{mouse_event, MOUSE_MASK_BUTTONS, MOUSE_WHEEL_DOWN, MOUSE_WHEEL_UP};
+use crate::shared::mouse::{mouse_event, mouse_is_wheel};
 use crate::shared::pane::window_pane;
 use crate::shared::pane::PANE_REDRAW;
 use crate::shared::screen::screen;
@@ -5116,11 +5116,7 @@ fn window_copy_command_with_session(
         return;
     }
     let command = args_string(args, 0 as u_int).unwrap_or(c"");
-    if let Some(m) = m.as_deref_mut().filter(|m| {
-        m.valid != 0
-            && !(m.b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_UP as u_int
-                || m.b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_DOWN as u_int)
-    }) {
+    if let Some(m) = m.as_deref_mut().filter(|m| m.valid != 0 && !mouse_is_wheel(m.b)) {
         window_copy_move_mouse(m);
     }
     cs.wme = wme.clone();

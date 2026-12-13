@@ -17,7 +17,7 @@ use crate::shared::key::{
     KEYC_KP_THREE, KEYC_KP_TWO, KEYC_KP_ZERO, KEYC_LEFT, KEYC_LITERAL, KEYC_MASK_FLAGS,
     KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_MASK_TYPE, KEYC_META, KEYC_MOUSE, KEYC_NPAGE,
     KEYC_PASTE_END, KEYC_PASTE_START, KEYC_PPAGE, KEYC_RIGHT, KEYC_SHIFT, KEYC_TYPE_FUNCTION,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_TYPE_UNICODE, KEYC_TYPE_USER, KEYC_UP,
+    keyc_is_mouse, KEYC_TYPE_UNICODE, KEYC_TYPE_USER, KEYC_UP,
     key_code,
 };
 use crate::shared::mouse::{
@@ -639,12 +639,7 @@ pub fn input_key(s: ScreenMode, bev: &mut bufferevent, mut key: key_code) -> ::c
     };
     if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(key)
     {
         return 0 as ::core::ffi::c_int;
     }
@@ -777,12 +772,7 @@ pub fn input_key(s: ScreenMode, bev: &mut bufferevent, mut key: key_code) -> ::c
                 << 32 as ::core::ffi::c_int
         || (key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
             == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-            || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
-                && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                    <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                        << 32 as ::core::ffi::c_int)
+            || keyc_is_mouse(key))
     {
         log_debug(format_args!("{}: ignoring key 0x{:x}", "input_key", key));
         return 0 as ::core::ffi::c_int;

@@ -41,8 +41,7 @@ use crate::shared::key::{
     KEYC_RIGHT, KEYC_SHIFT, KEYC_TYPE_UNICODE, KEYC_UNKNOWN, KEYC_UP, KEYC_USER, key_code,
 };
 use crate::shared::mouse::{
-    mouse_event, MOUSE_MASK_BUTTONS, MOUSE_PARAM_BTN_OFF, MOUSE_PARAM_POS_OFF, MOUSE_WHEEL_DOWN,
-    MOUSE_WHEEL_UP,
+    mouse_event, mouse_is_wheel, MOUSE_PARAM_BTN_OFF, MOUSE_PARAM_POS_OFF,
 };
 use libc::VERASE;
 use crate::shared::tty::{
@@ -2559,10 +2558,7 @@ fn tty_keys_mouse(
         if sgr_type as ::core::ffi::c_int == 'm' as i32 {
             b = 3 as u_int;
         }
-        if sgr_type as ::core::ffi::c_int == 'm' as i32
-            && (sgr_b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_UP as u_int
-                || sgr_b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_DOWN as u_int)
-        {
+        if sgr_type as ::core::ffi::c_int == 'm' as i32 && mouse_is_wheel(sgr_b) {
             return -(2 as ::core::ffi::c_int);
         }
     } else {

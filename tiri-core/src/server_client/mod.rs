@@ -101,7 +101,7 @@ use crate::shared::format::{FORMAT_NOJOBS, FORMAT_NONE};
 use crate::shared::key::KEY_BINDING_REPEAT;
 use crate::shared::key::{
     KEYC_ANY, KEYC_CLICK_TIMEOUT, KEYC_CTRL, KEYC_DOUBLECLICK, KEYC_DRAGGING, KEYC_FOCUS_IN,
-    KEYC_FOCUS_OUT, KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_MASK_TYPE, KEYC_META, KEYC_MOUSE,
+    KEYC_FOCUS_OUT, KEYC_MASK_KEY, KEYC_MASK_MODIFIERS, KEYC_META, KEYC_MOUSE,
     KEYC_MOUSEMOVE_BORDER, KEYC_MOUSEMOVE_PANE, KEYC_MOUSEMOVE_STATUS,
     KEYC_MOUSEMOVE_STATUS_DEFAULT, KEYC_MOUSEMOVE_STATUS_LEFT, KEYC_MOUSEMOVE_STATUS_RIGHT,
     KEYC_MOUSE_BUTTON_SHIFT, KEYC_MOUSE_LOCATION_BORDER, KEYC_MOUSE_LOCATION_CONTROL0,
@@ -114,14 +114,14 @@ use crate::shared::key::{
     KEYC_TYPE_MOUSEDOWN, KEYC_TYPE_MOUSEDRAG, KEYC_TYPE_MOUSEDRAGEND, KEYC_TYPE_MOUSEMOVE,
     KEYC_TYPE_MOUSEUP, KEYC_TYPE_NOTYPE, KEYC_TYPE_SECONDCLICK, KEYC_TYPE_TRIPLECLICK,
     KEYC_TYPE_WHEELDOWN, KEYC_TYPE_WHEELUP, KEYC_UNKNOWN, key_code, key_code_mouse_location,
-    key_code_type,
+    key_code_type, keyc_is_mouse, keyc_is_wheel,
 };
 use crate::shared::key::{key_event, key_table, KeyBindingCommand};
 use crate::shared::limits::UINT_MAX;
 use crate::shared::mouse::{
-    MOUSE_BUTTON_1, MOUSE_BUTTON_10, MOUSE_BUTTON_11, MOUSE_BUTTON_2, MOUSE_BUTTON_3,
-    MOUSE_BUTTON_6, MOUSE_BUTTON_7, MOUSE_BUTTON_8, MOUSE_BUTTON_9, MOUSE_MASK_BUTTONS,
-    MOUSE_MASK_CTRL, MOUSE_MASK_DRAG, MOUSE_MASK_META, MOUSE_MASK_SHIFT, MOUSE_WHEEL_DOWN,
+    mouse_is_wheel, MOUSE_BUTTON_1, MOUSE_BUTTON_10, MOUSE_BUTTON_11, MOUSE_BUTTON_2,
+    MOUSE_BUTTON_3, MOUSE_BUTTON_6, MOUSE_BUTTON_7, MOUSE_BUTTON_8, MOUSE_BUTTON_9,
+    MOUSE_MASK_BUTTONS, MOUSE_MASK_CTRL, MOUSE_MASK_DRAG, MOUSE_MASK_META, MOUSE_MASK_SHIFT,
     MOUSE_WHEEL_UP,
 };
 use crate::shared::pane::window_pane;
@@ -978,14 +978,11 @@ fn server_client_check_mouse(client_owner: &ClientRef, event: &mut key_event) ->
                 client_owner.borrow_mut().mouse_drag_status = 0;
                 log_debug(format_args!("drag start at {},{}", (x) as u32, (y) as u32));
             }
-        } else if event.m.b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_UP as u_int
-            || event.m.b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_DOWN as u_int
-        {
-            if event.m.b & MOUSE_MASK_BUTTONS as u_int == MOUSE_WHEEL_UP as u_int {
-                type_0 = KEYC_TYPE_WHEELUP;
-            } else {
-                type_0 = KEYC_TYPE_WHEELDOWN;
-            }
+        } else if mouse_is_wheel(event.m.b) {
+            type_0 = match event.m.b & MOUSE_MASK_BUTTONS as u_int {
+                b if b == MOUSE_WHEEL_UP as u_int => KEYC_TYPE_WHEELUP,
+                _ => KEYC_TYPE_WHEELDOWN,
+            };
             x = event.m.x;
             y = event.m.y;
             b = event.m.b;
@@ -1292,10 +1289,7 @@ fn server_client_check_mouse(client_owner: &ClientRef, event: &mut key_event) ->
         key = KEYC_UNKNOWN as ::core::ffi::c_ulong as key_code;
         if type_0 as ::core::ffi::c_uint
             != KEYC_TYPE_MOUSEDRAG as ::core::ffi::c_int as ::core::ffi::c_uint
-            && type_0 as ::core::ffi::c_uint
-                != KEYC_TYPE_WHEELUP as ::core::ffi::c_int as ::core::ffi::c_uint
-            && type_0 as ::core::ffi::c_uint
-                != KEYC_TYPE_WHEELDOWN as ::core::ffi::c_int as ::core::ffi::c_uint
+            && !keyc_is_wheel(type_0)
             && type_0 as ::core::ffi::c_uint
                 != KEYC_TYPE_DOUBLECLICK as ::core::ffi::c_int as ::core::ffi::c_uint
             && type_0 as ::core::ffi::c_uint
@@ -1667,13 +1661,7 @@ fn server_client_key_callback(
             _ => {
                 let mouse_fs = if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
                     == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-                    || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                        >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                            << 32 as ::core::ffi::c_int
-                        && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                            <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int
-                                as ::core::ffi::c_ulonglong)
-                                << 32 as ::core::ffi::c_int
+                    || keyc_is_mouse(key)
                 {
                     crate::shared::target::Target::from_mouse(&event.m)
                 } else {
@@ -1689,13 +1677,7 @@ fn server_client_key_callback(
                 target_pane = fs.pane_handle();
                 if (key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
                     == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-                    || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                        >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                            << 32 as ::core::ffi::c_int
-                        && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                            <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int
-                                as ::core::ffi::c_ulonglong)
-                                << 32 as ::core::ffi::c_int)
+                    || keyc_is_mouse(key))
                     && options_get_number(&session.borrow_options_mut(), c"mouse") == 0
                 {
                     current_block = 15469183920764600035;
@@ -1705,14 +1687,7 @@ fn server_client_key_callback(
                     if bracket_paste
                         || (!(key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
                             == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-                            || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                                >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int
-                                    as ::core::ffi::c_ulonglong)
-                                    << 32 as ::core::ffi::c_int
-                                && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                                    <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int
-                                        as ::core::ffi::c_ulonglong)
-                                        << 32 as ::core::ffi::c_int)
+                            || keyc_is_mouse(key))
                             && key != KEYC_FOCUS_IN as ::core::ffi::c_ulong as key_code
                             && key != KEYC_FOCUS_OUT as ::core::ffi::c_ulong as key_code
                             && !(key as ::core::ffi::c_ulonglong) & KEYC_SENT != 0
@@ -2025,12 +2000,7 @@ fn server_client_handle_menu_key(owner: &ClientRef, event: &key_event) -> ::core
     let mut new_event = event.metadata_snapshot();
     if event.key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(event.key)
     {
         let m = &mut new_event.m;
         m.statusat = status_at_line(owner);
@@ -2149,14 +2119,7 @@ fn server_client_prepare_key(
                 1..=3 => return None,
                 0 if (event.key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
                     == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-                    || event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                        >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int
-                            as ::core::ffi::c_ulonglong)
-                            << 32 as ::core::ffi::c_int
-                        && event.key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                            <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int
-                                as ::core::ffi::c_ulonglong)
-                                << 32 as ::core::ffi::c_int) =>
+                    || keyc_is_mouse(event.key)) =>
                 {
                     return None;
                 }

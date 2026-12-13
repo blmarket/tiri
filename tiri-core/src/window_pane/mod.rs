@@ -93,7 +93,7 @@ use crate::shared::grid::{grid_cell, utf8_data};
 use crate::shared::input::input_ctx;
 use crate::shared::key::{
     KEYC_MASK_FLAGS, KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_PASTE_END, KEYC_PASTE_START,
-    KEYC_TYPE_FUNCTION, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, key_code,
+    KEYC_TYPE_FUNCTION, KEYC_TYPE_MOUSEMOVE, key_code, keyc_is_mouse,
 };
 use crate::shared::layout::layout_geometry;
 use crate::shared::layout::{PANE_LINES_NONE, pane_lines};
@@ -1215,12 +1215,7 @@ fn window_pane_prompt_key(
     }
     if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(key)
     {
         if m.is_none_or(|m| {
             m.b & MOUSE_MASK_BUTTONS as u_int != MOUSE_BUTTON_1 as u_int
@@ -1388,12 +1383,7 @@ fn window_pane_key(
     let mut wme: refbox::Weak<window_mode_entry> = refbox::Weak::new();
     if (key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int)
+        || keyc_is_mouse(key))
         && m.is_none()
     {
         return -(1 as ::core::ffi::c_int);
@@ -1424,12 +1414,7 @@ fn window_pane_key(
     }
     if key as ::core::ffi::c_ulonglong & KEYC_MASK_KEY
         == KEYC_MOUSE as ::core::ffi::c_ulong as ::core::ffi::c_ulonglong
-        || key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-            >= (KEYC_TYPE_MOUSEMOVE as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                << 32 as ::core::ffi::c_int
-            && key as ::core::ffi::c_ulonglong & KEYC_MASK_TYPE
-                <= (KEYC_TYPE_TRIPLECLICK as ::core::ffi::c_int as ::core::ffi::c_ulonglong)
-                    << 32 as ::core::ffi::c_int
+        || keyc_is_mouse(key)
     {
         return 0 as ::core::ffi::c_int;
     }

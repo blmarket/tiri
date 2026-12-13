@@ -444,19 +444,8 @@ use crate::shared::key::{
     KEYC_TRIPLECLICK9_CONTROL9, KEYC_TRIPLECLICK9_EMPTY, KEYC_TRIPLECLICK9_PANE,
     KEYC_TRIPLECLICK9_SCROLLBAR_DOWN, KEYC_TRIPLECLICK9_SCROLLBAR_SLIDER,
     KEYC_TRIPLECLICK9_SCROLLBAR_UP, KEYC_TRIPLECLICK9_STATUS, KEYC_TRIPLECLICK9_STATUS_DEFAULT,
-    KEYC_TRIPLECLICK9_STATUS_LEFT, KEYC_TRIPLECLICK9_STATUS_RIGHT, KEYC_TYPE_USER, KEYC_UNKNOWN,
-    KEYC_UP, KEYC_USER, KEYC_WHEELDOWN_BORDER, KEYC_WHEELDOWN_CONTROL0, KEYC_WHEELDOWN_CONTROL1,
-    KEYC_WHEELDOWN_CONTROL2, KEYC_WHEELDOWN_CONTROL3, KEYC_WHEELDOWN_CONTROL4,
-    KEYC_WHEELDOWN_CONTROL5, KEYC_WHEELDOWN_CONTROL6, KEYC_WHEELDOWN_CONTROL7,
-    KEYC_WHEELDOWN_CONTROL8, KEYC_WHEELDOWN_CONTROL9, KEYC_WHEELDOWN_EMPTY, KEYC_WHEELDOWN_PANE,
-    KEYC_WHEELDOWN_SCROLLBAR_DOWN, KEYC_WHEELDOWN_SCROLLBAR_SLIDER, KEYC_WHEELDOWN_SCROLLBAR_UP,
-    KEYC_WHEELDOWN_STATUS, KEYC_WHEELDOWN_STATUS_DEFAULT, KEYC_WHEELDOWN_STATUS_LEFT,
-    KEYC_WHEELDOWN_STATUS_RIGHT, KEYC_WHEELUP_BORDER, KEYC_WHEELUP_CONTROL0, KEYC_WHEELUP_CONTROL1,
-    KEYC_WHEELUP_CONTROL2, KEYC_WHEELUP_CONTROL3, KEYC_WHEELUP_CONTROL4, KEYC_WHEELUP_CONTROL5,
-    KEYC_WHEELUP_CONTROL6, KEYC_WHEELUP_CONTROL7, KEYC_WHEELUP_CONTROL8, KEYC_WHEELUP_CONTROL9,
-    KEYC_WHEELUP_EMPTY, KEYC_WHEELUP_PANE, KEYC_WHEELUP_SCROLLBAR_DOWN,
-    KEYC_WHEELUP_SCROLLBAR_SLIDER, KEYC_WHEELUP_SCROLLBAR_UP, KEYC_WHEELUP_STATUS,
-    KEYC_WHEELUP_STATUS_DEFAULT, KEYC_WHEELUP_STATUS_LEFT, KEYC_WHEELUP_STATUS_RIGHT, key_code,
+    KEYC_TRIPLECLICK9_STATUS_LEFT, KEYC_TRIPLECLICK9_STATUS_RIGHT, KEYC_TYPE_USER,
+    KEYC_TYPE_WHEELDOWN, KEYC_TYPE_WHEELUP, KEYC_UNKNOWN, KEYC_UP, KEYC_USER, key_code,
 };
 use crate::shared::utf8::{UTF8_DONE, UTF8_MORE};
 use crate::text::numbers::{scan_hex_u32, scan_u32, Scan};
@@ -469,7 +458,7 @@ pub(crate) struct C2RustUnnamed_1 {
     pub string: &'static CStr,
     pub key: key_code,
 }
-static key_string_table: [C2RustUnnamed_1; 1379] = [
+static key_string_table: &[C2RustUnnamed_1] = &[
     C2RustUnnamed_1 {
         string: c"F1",
         key: KEYC_F1 as ::core::ffi::c_ulong as key_code | KEYC_IMPLIED_META,
@@ -3667,166 +3656,6 @@ static key_string_table: [C2RustUnnamed_1; 1379] = [
         key: KEYC_MOUSEDRAGEND11_CONTROL9 as ::core::ffi::c_ulong as key_code,
     },
     C2RustUnnamed_1 {
-        string: c"WheelUpPane",
-        key: KEYC_WHEELUP_PANE as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpStatus",
-        key: KEYC_WHEELUP_STATUS as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpStatusLeft",
-        key: KEYC_WHEELUP_STATUS_LEFT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpStatusRight",
-        key: KEYC_WHEELUP_STATUS_RIGHT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpStatusDefault",
-        key: KEYC_WHEELUP_STATUS_DEFAULT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpScrollbarUp",
-        key: KEYC_WHEELUP_SCROLLBAR_UP as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpScrollbarSlider",
-        key: KEYC_WHEELUP_SCROLLBAR_SLIDER as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpScrollbarDown",
-        key: KEYC_WHEELUP_SCROLLBAR_DOWN as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpEmpty",
-        key: KEYC_WHEELUP_EMPTY as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpBorder",
-        key: KEYC_WHEELUP_BORDER as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl0",
-        key: KEYC_WHEELUP_CONTROL0 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl1",
-        key: KEYC_WHEELUP_CONTROL1 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl2",
-        key: KEYC_WHEELUP_CONTROL2 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl3",
-        key: KEYC_WHEELUP_CONTROL3 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl4",
-        key: KEYC_WHEELUP_CONTROL4 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl5",
-        key: KEYC_WHEELUP_CONTROL5 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl6",
-        key: KEYC_WHEELUP_CONTROL6 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl7",
-        key: KEYC_WHEELUP_CONTROL7 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl8",
-        key: KEYC_WHEELUP_CONTROL8 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelUpControl9",
-        key: KEYC_WHEELUP_CONTROL9 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownPane",
-        key: KEYC_WHEELDOWN_PANE as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownStatus",
-        key: KEYC_WHEELDOWN_STATUS as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownStatusLeft",
-        key: KEYC_WHEELDOWN_STATUS_LEFT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownStatusRight",
-        key: KEYC_WHEELDOWN_STATUS_RIGHT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownStatusDefault",
-        key: KEYC_WHEELDOWN_STATUS_DEFAULT as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownScrollbarUp",
-        key: KEYC_WHEELDOWN_SCROLLBAR_UP as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownScrollbarSlider",
-        key: KEYC_WHEELDOWN_SCROLLBAR_SLIDER as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownScrollbarDown",
-        key: KEYC_WHEELDOWN_SCROLLBAR_DOWN as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownEmpty",
-        key: KEYC_WHEELDOWN_EMPTY as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownBorder",
-        key: KEYC_WHEELDOWN_BORDER as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl0",
-        key: KEYC_WHEELDOWN_CONTROL0 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl1",
-        key: KEYC_WHEELDOWN_CONTROL1 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl2",
-        key: KEYC_WHEELDOWN_CONTROL2 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl3",
-        key: KEYC_WHEELDOWN_CONTROL3 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl4",
-        key: KEYC_WHEELDOWN_CONTROL4 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl5",
-        key: KEYC_WHEELDOWN_CONTROL5 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl6",
-        key: KEYC_WHEELDOWN_CONTROL6 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl7",
-        key: KEYC_WHEELDOWN_CONTROL7 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl8",
-        key: KEYC_WHEELDOWN_CONTROL8 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
-        string: c"WheelDownControl9",
-        key: KEYC_WHEELDOWN_CONTROL9 as ::core::ffi::c_ulong as key_code,
-    },
-    C2RustUnnamed_1 {
         string: c"SecondClick1Pane",
         key: KEYC_SECONDCLICK1_PANE as ::core::ffi::c_ulong as key_code,
     },
@@ -5988,9 +5817,66 @@ static key_string_table: [C2RustUnnamed_1; 1379] = [
     },
 ];
 
+const WHEEL_LOCATIONS: [(&[u8], key_code); 20] = [
+    (b"Pane", 0),
+    (b"Status", 1),
+    (b"StatusLeft", 2),
+    (b"StatusRight", 3),
+    (b"StatusDefault", 4),
+    (b"Border", 5),
+    (b"ScrollbarUp", 6),
+    (b"ScrollbarSlider", 7),
+    (b"ScrollbarDown", 8),
+    (b"Empty", 9),
+    (b"Control0", 10),
+    (b"Control1", 11),
+    (b"Control2", 12),
+    (b"Control3", 13),
+    (b"Control4", 14),
+    (b"Control5", 15),
+    (b"Control6", 16),
+    (b"Control7", 17),
+    (b"Control8", 18),
+    (b"Control9", 19),
+];
+
+const WHEEL_TYPES: &[(&[u8], u32)] = &[
+    (b"WheelUp", KEYC_TYPE_WHEELUP),
+    (b"WheelDown", KEYC_TYPE_WHEELDOWN),
+];
+
+fn key_string_parse_wheel(input: &[u8]) -> Option<key_code> {
+    for &(prefix, key_type) in WHEEL_TYPES {
+        if input.len() >= prefix.len() && input[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            let suffix = &input[prefix.len()..];
+            return WHEEL_LOCATIONS
+                .iter()
+                .find(|(name, _)| suffix.eq_ignore_ascii_case(name))
+                .map(|(_, loc)| ((key_type as key_code) << 32) | *loc);
+        }
+    }
+    None
+}
+
+fn key_string_format_wheel(key: key_code) -> Option<Vec<u8>> {
+    let key_type = key & KEYC_MASK_TYPE;
+    let &(prefix, _) = WHEEL_TYPES
+        .iter()
+        .find(|&&(_, t)| (t as key_code) << 32 == key_type)?;
+    let loc = key & !KEYC_MASK_TYPE;
+    let (suffix, _) = WHEEL_LOCATIONS.iter().find(|(_, l)| *l == loc)?;
+    let mut name = Vec::with_capacity(prefix.len() + suffix.len());
+    name.extend_from_slice(prefix);
+    name.extend_from_slice(suffix);
+    Some(name)
+}
+
 /// Search the static key names, ignoring ASCII case.
 fn key_string_search_table(input: &CStr) -> key_code {
-    for entry in &key_string_table {
+    if let Some(key) = key_string_parse_wheel(input.to_bytes()) {
+        return key;
+    }
+    for entry in key_string_table {
         if input
             .to_bytes()
             .eq_ignore_ascii_case(entry.string.to_bytes())
@@ -6173,7 +6059,7 @@ fn key_string_named_name(key: key_code) -> Option<&'static [u8]> {
 }
 
 fn key_string_table_name(key: key_code) -> Option<Vec<u8>> {
-    for entry in &key_string_table {
+    for entry in key_string_table {
         if entry.key & KEYC_MASK_KEY == key {
             return Some(entry.string.to_bytes().to_vec());
         }
@@ -6205,6 +6091,8 @@ fn key_string_format_bytes(saved: key_code, with_flags: bool) -> Vec<u8> {
             output.extend_from_slice(name);
         } else if key & KEYC_MASK_TYPE == (KEYC_TYPE_USER as key_code) << 32 {
             output.extend_from_slice(format!("User{}", key.wrapping_sub(KEYC_USER)).as_bytes());
+        } else if let Some(name) = key_string_format_wheel(key) {
+            output.extend_from_slice(&name);
         } else if let Some(name) = key_string_table_name(key) {
             output.extend_from_slice(&name);
         } else if key & KEYC_MASK_TYPE == 0 && key > 0x7f {

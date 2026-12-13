@@ -5,7 +5,7 @@ use crate::key_string::key_string_format;
 use crate::log::{log_cstr, log_cstr_n, log_debug, log_get_level};
 use crate::reactor::BufferEvent;
 use crate::shared::key::{
-    KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, key_code,
+    KEYC_MASK_KEY, KEYC_MOUSE, key_code, keyc_is_mouse,
 };
 use crate::shared::mouse::mouse_event;
 use crate::shared::pane::window_pane;
@@ -29,10 +29,7 @@ pub(super) fn write_key(
             id,
         ));
     }
-    if key & KEYC_MASK_KEY == KEYC_MOUSE as key_code
-        || key & KEYC_MASK_TYPE >= (KEYC_TYPE_MOUSEMOVE as key_code) << 32
-            && key & KEYC_MASK_TYPE <= (KEYC_TYPE_TRIPLECLICK as key_code) << 32
-    {
+    if key & KEYC_MASK_KEY == KEYC_MOUSE as key_code || keyc_is_mouse(key) {
         if let Some(mouse) = mouse.filter(|mouse| mouse.wp != -1 && mouse.wp as u32 == id) {
             write_mouse(pane, mouse);
         }

@@ -23,8 +23,8 @@ use crate::shared::client::ClientRef;
 use crate::shared::key::key_event;
 use crate::shared::key::{
     key_code, KEYC_BSPACE, KEYC_BTAB, KEYC_CTRL, KEYC_DOWN, KEYC_END, KEYC_HOME, KEYC_MASK_FLAGS,
-    KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_NONE, KEYC_NPAGE, KEYC_PPAGE,
-    KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, KEYC_UNKNOWN, KEYC_UP,
+    KEYC_MASK_KEY, KEYC_MOUSE, KEYC_NONE, KEYC_NPAGE, KEYC_PPAGE, KEYC_UNKNOWN, KEYC_UP,
+    keyc_is_mouse,
 };
 use crate::shared::layout::{box_lines, BOX_LINES_DEFAULT, BOX_LINES_NONE};
 use crate::shared::menu::{
@@ -32,8 +32,7 @@ use crate::shared::menu::{
 };
 use crate::shared::menu::{menu_choice_cb, menu_data};
 use crate::shared::mouse::{
-    mouse_event, MOUSE_BUTTON_1, MOUSE_MASK_BUTTONS, MOUSE_MASK_DRAG, MOUSE_WHEEL_DOWN,
-    MOUSE_WHEEL_UP,
+    mouse_event, mouse_is_wheel, MOUSE_BUTTON_1, MOUSE_MASK_BUTTONS, MOUSE_MASK_DRAG,
 };
 use crate::shared::screen::{screen, MODE_CURSOR, MODE_MOUSE_ALL, MODE_MOUSE_BUTTON};
 use crate::shared::style::style;
@@ -342,16 +341,12 @@ fn menu_handle_key(md: &mut menu_data, event: &key_event) -> MenuKeyAction {
     }
     let n = rows.len() as i32;
     let old = md.choice;
-    let key_type = event.key & KEYC_MASK_TYPE;
-    if event.key & KEYC_MASK_KEY == KEYC_MOUSE
-        || (key_type >= (KEYC_TYPE_MOUSEMOVE as key_code) << 32
-            && key_type <= (KEYC_TYPE_TRIPLECLICK as key_code) << 32)
-    {
+    if event.key & KEYC_MASK_KEY == KEYC_MOUSE || keyc_is_mouse(event.key) {
         let m = &event.m;
         let buttons = m.b & MOUSE_MASK_BUTTONS as u_int;
         let drag = m.b & MOUSE_MASK_DRAG as u_int != 0;
         let release = buttons == 3;
-        let wheel = buttons == MOUSE_WHEEL_UP as u_int || buttons == MOUSE_WHEEL_DOWN as u_int;
+        let wheel = mouse_is_wheel(m.b);
         let movement = drag && release;
         if md.flags & MENU_NOMOUSE != 0 {
             return if buttons != MOUSE_BUTTON_1 as u_int {

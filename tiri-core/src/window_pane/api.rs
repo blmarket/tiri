@@ -3,7 +3,7 @@ use crate::shared::display::visible_range;
 use crate::shared::key::key_code_mouse_location;
 use super::{
     BufferEvent, CString, KEYC_MASK_KEY, KEYC_MASK_TYPE, KEYC_MOUSE, KEYC_PASTE_END,
-    KEYC_PASTE_START, KEYC_TYPE_FUNCTION, KEYC_TYPE_MOUSEMOVE, KEYC_TYPE_TRIPLECLICK, MODE_FOCUSON,
+    KEYC_PASTE_START, KEYC_TYPE_FUNCTION, MODE_FOCUSON, keyc_is_mouse,
     PANE_CHANGED, PANE_EMPTY, PANE_EXITED, PANE_FOCUSED, PANE_INPUTOFF, PANE_LINES_NONE,
     PANE_REDRAW, PANE_REDRAWSCROLLBAR, PANE_SCROLLBARS_ALWAYS, PANE_SCROLLBARS_LEFT,
     PANE_STYLECHANGED, PANE_THEMECHANGED, PANE_UNSEENCHANGES, PaneScreenSource, PaneWaiter, Rc,
@@ -510,8 +510,7 @@ impl WindowPane for Rc<RefCell<window_pane>> {
     fn close_after_key(&self, key: key_code) -> bool {
         if !self.has_exited()
             || key & KEYC_MASK_KEY == KEYC_MOUSE
-            || (KEYC_TYPE_MOUSEMOVE as key_code) << 32 <= key & KEYC_MASK_TYPE
-                && key & KEYC_MASK_TYPE <= (KEYC_TYPE_TRIPLECLICK as key_code) << 32
+            || keyc_is_mouse(key)
             || key & KEYC_MASK_TYPE == (KEYC_TYPE_FUNCTION as key_code) << 32
                 && (key & KEYC_MASK_KEY == KEYC_PASTE_START
                     || key & KEYC_MASK_KEY == KEYC_PASTE_END)
